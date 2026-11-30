@@ -1,4 +1,4 @@
-"""Run BabelBee QA against one aligned bilingual file."""
+"""Review an aligned bilingual file or copyedit a standalone translation."""
 import argparse
 import os
 from pathlib import Path
@@ -8,11 +8,16 @@ from .inputs import QAError, read_document
 from .provider import Provider
 from .review import review_document
 from .reports import write_reports
+from .writing import read_writing, review_writing
 
 
 def _parser():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('input', type=Path, help='One bilingual XLSX, CSV, XLF, XLIFF or SDLXLIFF file')
+    parser.add_argument('input', type=Path, help='Bilingual XLSX, CSV, XLF, XLIFF or SDLXLIFF. With --monolingual: TXT, DOCX or - for UTF-8 stdin.')
+    parser.add_argument('--monolingual', action='store_true', help='Review the translation on its own')
+    writing = parser.add_argument_group('Monolingual options')
+    writing.add_argument('--purpose', default='', help='Optional intended use or audience')
+    writing.add_argument('--background', default='', help='Optional context or register')
     parser.add_argument('--base-url', default=os.environ.get('BABELBEE_QA_BASE_URL'),
                         help='Provider API base URL, e.g. https://api.example.com/v1')
     parser.add_argument('--model', default=os.environ.get('BABELBEE_QA_MODEL'), help='Provider model name')
@@ -43,18 +48,35 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if not args.base_url or not args.model:
         parser.error('configure --base-url and --model (or BABELBEE_QA_BASE_URL and BABELBEE_QA_MODEL)')
-    destination = args.output_dir or args.input.with_name(args.input.stem + '-qa')
+    if args.monolingual:
+        if args.source_language is not None or args.sheet is not None or args.no_header or (
+                args.source_column, args.target_column) != (1, 2):
+            parser.error('source language and bilingual table options do not apply to --monolingual')
+        if len(args.purpose) > 500 or len(args.background) > 4000:
+            parser.error('purpose is limited to 500 characters and background to 4,000 characters')
+    elif args.purpose or args.background:
+        parser.error('--purpose and --background require --monolingual')
+    destination = args.output_dir or (Path('stdin-qa') if args.input == Path('-')
+                                      else args.input.with_name(args.input.stem + '-qa'))
     try:
         if destination.exists() or not destination.parent.is_dir():
             raise QAError('Choose a new output directory inside an existing parent directory.')
         provider = Provider(args.base_url, args.model, os.environ.get('BABELBEE_QA_API_KEY', '').strip(), args.timeout)
-        document = read_document(args.input, sheet=args.sheet, source_column=args.source_column,
-                                 target_column=args.target_column, header=not args.no_header)
-        source = _language(args.source_language, document.source_language, 'source')
-        target = _language(args.target_language, document.target_language, 'target')
-        result = review_document(document, provider, source_language=source, target_language=target,
-                                 report_language=args.report_language, model=args.model,
-                                 progress=lambda message: print(message, file=sys.stderr))
+        def progress(message):
+            print(message, file=sys.stderr)
+
+        if args.monolingual:
+            target = _language(args.target_language, None, 'target')
+            segments = read_writing(args.input, sys.stdin.buffer if args.input == Path('-') else None)
+            result = review_writing(segments, provider, target_language=target, report_language=args.report_language,
+                                    model=args.model, purpose=args.purpose, background=args.background, progress=progress)
+        else:
+            document = read_document(args.input, sheet=args.sheet, source_column=args.source_column,
+                                     target_column=args.target_column, header=not args.no_header)
+            source = _language(args.source_language, document.source_language, 'source')
+            target = _language(args.target_language, document.target_language, 'target')
+            result = review_document(document, provider, source_language=source, target_language=target,
+                                     report_language=args.report_language, model=args.model, progress=progress)
         for path in write_reports(result, destination):
             print(path)
     except QAError as exc:

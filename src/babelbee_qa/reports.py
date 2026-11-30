@@ -11,6 +11,7 @@ from openpyxl.utils import get_column_letter
 
 from .inputs import QAError
 from .review import SEVERITIES
+from .writing import KINDS, WritingReview
 
 _TEXT = {
     'title': ('Translation quality report', '译文质检报告'),
@@ -121,7 +122,44 @@ def _coverage_notice(review):
     return '\n'.join([notice, *notes])
 
 
-def _html(review, label, summary, tables):
+_WRITING_TEXT = {
+    'title': ('Monolingual review report', '单语审校报告'),
+    'notice': ('Copyediting covers the submitted text. Verify AI suggestions before applying them.',
+               '本报告检查所提交文本的语言表达。采纳前请核实 AI 建议。'),
+    'kind': ('Type', '类型'),
+    'evidence': ('Quoted text', '原句引文'),
+    'replacement': ('Suggested replacement', '建议替换'),
+    'language_error': ('Language error', '语言错误'),
+    'expression_improvement': ('Expression improvement', '表达改进'),
+    'grammar': ('Grammar', '语法'),
+    'mechanics': ('Spelling and punctuation', '拼写与标点'),
+    'word_choice': ('Word choice', '用词'),
+    'idiomaticity': ('Idiomatic usage', '地道程度'),
+    'register': ('Register', '语体'),
+    'delete': ('(Delete)', '（删除）'),
+}
+
+
+def _writing_content(review):
+    def label(key):
+        return _WRITING_TEXT.get(key, _TEXT.get(key))[review.report_language == 'zh']
+
+    counts = Counter(finding.kind for finding in review.findings)
+    summary = [(label('segments'), len(review.segments)), (label('target_language'), review.target_language),
+               (label('model'), review.model), *((label(kind), counts[kind]) for kind in KINDS)]
+    locations = {row.id: row.location for row in review.segments}
+    fields = ('segment', 'location', 'kind', 'category', 'evidence', 'replacement', 'explanation')
+    findings = [(f.segment_id, locations[f.segment_id], label(f.kind), label(f.category), f.evidence,
+                 f.replacement or label('delete'), f.explanation) for f in review.findings]
+    tables = [
+        (label('findings'), [label(key) for key in fields], findings),
+        (label('segments'), [label(key) for key in ('segment', 'location', 'target')],
+         [(row.id, row.location, row.text) for row in review.segments]),
+    ]
+    return label, summary, tables
+
+
+def _html(report_language, label, summary, tables, paragraphs):
     def e(value):
         return escape(_literal_text(str(value)))
 
@@ -132,7 +170,8 @@ def _html(review, label, summary, tables):
         sections.append(f'<h2>{e(title)}</h2><div class="scroll"><table>'
                         f'<thead><tr>{heading}</tr></thead><tbody>{body}</tbody></table></div>')
     metadata = ''.join(f'<div><dt>{e(key)}</dt><dd>{e(value)}</dd></div>' for key, value in summary)
-    language = 'zh-CN' if review.report_language == 'zh' else 'en'
+    language = 'zh-CN' if report_language == 'zh' else 'en'
+    notes = '\n'.join(f'<h2>{e(title)}</h2><p>{e(text)}</p>' for title, text in paragraphs)
     return f"""<!doctype html>
 <html lang="{language}">
 <head>
@@ -154,8 +193,7 @@ th {{background:#eef4fb}} p {{white-space:pre-wrap;overflow-wrap:anywhere}}
 <h1>{e(label('title'))}</h1>
 <p>{e(label('notice'))}</p>
 <dl>{metadata}</dl>
-<h2>{e(label('context'))}</h2><p>{e(review.context)}</p>
-<h2>{e(label('coverage'))}</h2><p>{e(_coverage_notice(review))}</p>
+{notes}
 {''.join(sections)}
 </main></body>
 </html>
@@ -178,16 +216,14 @@ def _append(sheet, rows):
             cell.alignment = Alignment(vertical='top', wrap_text=True)
 
 
-def _excel(review, label, summary, tables):
+def _excel(label, summary, tables, paragraphs):
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = label('summary')
-    coverage = _coverage_notice(review)
-    _append(sheet, [(label('title'), label('notice')), *summary, (label('context'), review.context),
-                    (label('coverage'), coverage)])
+    _append(sheet, [(label('title'), label('notice')), *summary, *paragraphs])
     sheet.column_dimensions['A'].width = 26
     sheet.column_dimensions['B'].width = 90
-    for row_number, paragraph in ((sheet.max_row - 1, review.context), (sheet.max_row, coverage)):
+    for row_number, (_, paragraph) in enumerate(paragraphs, len(summary) + 2):
         lines = sum(len(line) // 55 + 1 for line in paragraph.splitlines())
         sheet.row_dimensions[row_number].height = min(409, max(42, lines * 16))
     for title, headers, rows in tables:
@@ -207,9 +243,13 @@ def _excel(review, label, summary, tables):
 
 
 def write_reports(review, directory: Path):
-    label, summary, tables = _content(review)
-    html = _html(review, label, summary, tables)
-    excel = _excel(review, label, summary, tables)
+    writing = isinstance(review, WritingReview)
+    label, summary, tables = (_writing_content if writing else _content)(review)
+    paragraphs = [(label('context'), review.context)]
+    if not writing:
+        paragraphs.append((label('coverage'), _coverage_notice(review)))
+    html = _html(review.report_language, label, summary, tables, paragraphs)
+    excel = _excel(label, summary, tables, paragraphs)
     try:
         directory.mkdir()
     except FileExistsError:

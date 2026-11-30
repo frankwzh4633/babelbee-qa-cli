@@ -11,12 +11,12 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 MODULES = {
     '__init__.py', 'cli.py', 'direction.py', 'evidence_rules.py', 'inputs.py',
-    'provider.py', 'register.py', 'reports.py', 'review.py', 'terminology.py',
+    'provider.py', 'register.py', 'reports.py', 'review.py', 'terminology.py', 'writing.py',
 }
 SOURCE = {
     'LICENSE', 'README.md', 'RELEASE.md', 'MANIFEST.in', 'pyproject.toml', '.gitignore',
     '.github/workflows/ci.yml', 'examples/sensor-guide.csv', 'examples/sensor-guide.xliff',
-    'tests/test_cli.py', 'tools/check_dist.py',
+    'tests/test_cli.py', 'tests/test_writing.py', 'tools/check_dist.py',
 } | {f'src/babelbee_qa/{module}' for module in MODULES}
 SOURCE_METADATA = {'PKG-INFO', 'setup.cfg', 'src/babelbee_qa.egg-info/SOURCES.txt'}
 WHEEL_METADATA = {'METADATA', 'WHEEL', 'entry_points.txt', 'top_level.txt', 'RECORD', 'licenses/LICENSE'}

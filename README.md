@@ -1,6 +1,6 @@
 # BabelBee QA CLI
 
-A standalone command-line tool for checking an existing translation using your own model account. It generates HTML and Excel reports with findings, evidence, and terminology coverage.
+A standalone command-line tool for checking an existing translation using your own model account. It generates HTML and Excel reports with findings and evidence. Bilingual review also reports terminology coverage.
 
 ## Quick start
 
@@ -45,6 +45,31 @@ The tool sends the entire bilingual text and a review prompt to the configured e
 - **Terminology coverage**. The reports show verified occurrences of selected terms and positions still needing human review. Unchanged capitalized terms such as names and addresses can be verified directly in the bilingual text. Follow-up requests check the remaining positions. A clear defect is attributed to the affected segment, with a correct counterpart shown as comparison evidence. Differences without a proven error are advisories. Confirmed duplicate findings are counted once.
 - **Output scope**. The tool reports issues and evidence, including supported placeholder checks, transfer direction and unsupported completion of truncated source text. It uses the low-latency setting for the first document pass with OpenAI’s `gpt-6-luna`. The reports contain issue counts and keep advisories separate. The website’s scoring algorithm, weights and production prompts are outside this package.
 - **Output**. The tool creates `report.html` and `report.xlsx` in a new directory next to the input. Use `--output-dir` for a different new directory. The input file is read-only.
+
+## Review a translation on its own
+
+Monolingual review is available in v0.2.0. Install the v0.2.0 build or run
+`python -m pip install .` from a v0.2.0 checkout. Select `--monolingual` and
+give the language of the submitted text. Use the same model configuration as
+for bilingual review.
+
+```sh
+babelbee-qa translated.txt --monolingual --target-language en --output-dir writing-check
+babelbee-qa translation.docx --monolingual --target-language zh-CN --report-language zh --output-dir writing-zh
+babelbee-qa - --monolingual --target-language en --output-dir writing-stdin < translated.txt
+```
+
+TXT and standard input use UTF-8. Each nonblank line is a passage. DOCX uses
+body paragraphs, including table cells. Headers, footers, notes and text boxes
+are outside the DOCX review scope. Optional `--purpose` and `--background`
+provide audience or register. The model reads the entire text for context before
+checking batches. Each run accepts up to 5 MiB, 500 passages, 60,000 characters
+and 8,000 characters per passage, subject to the model's context limit.
+
+Both reports distinguish language errors from optional expression improvements
+and show the quoted wording, suggested replacement and explanation. Monolingual
+review does not assess translation fidelity or provide bilingual scores. The
+configured model receives the submitted text. The CLI leaves input files intact.
 
 ## Tests
 

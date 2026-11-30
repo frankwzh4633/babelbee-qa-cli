@@ -7,3 +7,4 @@ include src/babelbee_qa/__init__.py src/babelbee_qa/cli.py src/babelbee_qa/direc
 include src/babelbee_qa/evidence_rules.py src/babelbee_qa/inputs.py src/babelbee_qa/provider.py
 include src/babelbee_qa/register.py src/babelbee_qa/reports.py src/babelbee_qa/review.py
 include src/babelbee_qa/terminology.py
+include src/babelbee_qa/writing.py tests/test_writing.py
