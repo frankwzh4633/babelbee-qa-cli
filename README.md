@@ -4,18 +4,41 @@ A standalone command-line tool for checking an existing translation using your o
 
 ## Quick start
 
-[Download BabelBee QA CLI v0.1.1](https://github.com/frankwzh4633/babelbee-qa-cli/releases/tag/v0.1.1) for Python 3.10–3.14. On macOS or Linux, install the wheel in a virtual environment:
+Use Python 3.10–3.14. Create and activate a virtual environment on macOS or Linux.
 
 ```sh
 python -m venv .venv
 . .venv/bin/activate
-python -m pip install https://github.com/frankwzh4633/babelbee-qa-cli/releases/download/v0.1.1/babelbee_qa-0.1.1-py3-none-any.whl
+```
+
+On Windows PowerShell, run `python -m venv .venv` and then `.\.venv\Scripts\Activate.ps1`.
+
+### Install v0.2.0
+
+```sh
+python -m pip install https://github.com/frankwzh4633/babelbee-qa-cli/releases/download/v0.2.0/babelbee_qa-0.2.0-py3-none-any.whl
 babelbee-qa --help
 ```
 
-On Windows PowerShell, activate with `.\.venv\Scripts\Activate.ps1`. Then run the same install and help commands.
+### Upgrade from v0.1.1
 
-For a source install, extract the source archive from the release page or clone this repository, then run `python -m pip install .` from its root. The [examples](examples) are included in the source archive and checkout.
+Activate the environment where v0.1.1 is installed, then run:
+
+```sh
+python -m pip install --upgrade https://github.com/frankwzh4633/babelbee-qa-cli/releases/download/v0.2.0/babelbee_qa-0.2.0-py3-none-any.whl
+python -m pip show babelbee-qa
+```
+
+`pip show` should report version `0.2.0`. Keep your existing
+`BABELBEE_QA_BASE_URL`, `BABELBEE_QA_MODEL` and `BABELBEE_QA_API_KEY` settings.
+They work with both bilingual and monolingual review. Existing `--base-url`
+and `--model` arguments also work.
+
+For a source install, download the source archive from the
+[v0.2.0 release](https://github.com/frankwzh4633/babelbee-qa-cli/releases/tag/v0.2.0),
+extract it, and run `python -m pip install .` from its root. The release page
+also has the wheel and SHA-256 checksums. The [examples](examples) are included in
+the source archive and checkout.
 
 ## Run a review
 
