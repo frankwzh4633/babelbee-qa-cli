@@ -387,7 +387,8 @@ def test_source_ending_review_and_terminology_coverage_in_both_reports(tmp_path)
     with endpoint(stub) as (url, requests):
         result = run_cli(path, url, '--report-language', 'zh')
     assert result.returncode == 0, result.stderr
-    assert len(requests) == 4
+    assert len(requests) == 5
+    assert sum(data.get('check') == 'terminology_gaps' for *_, data in requests) == 2
     focus = next(data for _,_,_,data in requests if data.get('check') == 'source_ending')
     assert focus['check'] == 'source_ending'
     assert [s['id'] for s in focus['segments']] == ['SEG-002', 'SEG-004']
@@ -754,7 +755,7 @@ def test_sdl_no_break_spaces_in_receipts_and_evidence(tmp_path, invalid):
     folder = tmp_path / 'bus-route-qa'
     if invalid:
         assert result.returncode == 1
-        assert ('exact source excerpts' if invalid == 'receipt' else 'does not match') in result.stderr
+        assert ('逐字引用原文' if invalid == 'receipt' else '不匹配') in result.stderr
         assert sum(bool(data.get('validation_retry')) for *_, data in requests) == 1
         assert not folder.exists()
         return
@@ -795,10 +796,14 @@ def test_term_gaps_request_only_unmapped_rows_and_record_remaining_gap_in_both_r
     _write(path, [('Inspect the valve.', '检查阀门。'), ('Replace the valve.', '更换阀门。'),
                   ('Clean the valve.', '清洁阀门。'), ('Photograph the valve.', '拍照。')])
 
+    calls = []
+
     def stub(data):
         if data.get('check') == 'terminology_gaps':
+            attempt = len(calls)
+            calls.append(data)
             assert [(s['id'], s['terms']) for s in data['segments']] == [
-                ('SEG-003', ['valve']), ('SEG-004', ['valve'])]
+                ('SEG-003', ['valve']), ('SEG-004', ['valve'])][attempt:]
             return response({'observations': [
                 {'segment_id': 'SEG-003', 'term': 'valve', 'quote': '阀门'},
                 {'segment_id': 'SEG-004', 'term': 'valve', 'quote': '虚构证据'}]})
@@ -811,7 +816,7 @@ def test_term_gaps_request_only_unmapped_rows_and_record_remaining_gap_in_both_r
     with endpoint(stub) as (url, requests):
         result = run_cli(path, url, '--report-language', 'zh')
     assert result.returncode == 0, result.stderr
-    assert sum(data.get('check') == 'terminology_gaps' for *_, data in requests) == 1
+    assert sum(data.get('check') == 'terminology_gaps' for *_, data in requests) == 2
     folder = tmp_path / 'terms-with-gaps-qa'
     html = (folder / 'report.html').read_text()
     assert '已核验 3/4 处' in html and '待核实术语位置' in html
@@ -830,10 +835,15 @@ def test_term_gap_uses_verbatim_names_and_sends_remaining_occurrences_to_model(t
                   ('Look for North Station.', '請找北車站。'),
                   ('Check the North Station timetable.', '⟦North Station⟧查看時刻表。')])
 
+    calls = []
+
     def stub(data):
         if data.get('check') == 'terminology_gaps':
+            attempt = len(calls)
+            calls.append(data)
             assert [(row['id'], row['terms']) for row in data['segments']] == [
-                ('SEG-004', ['north station']), ('SEG-005', ['north station']), ('SEG-006', ['north station'])]
+                ('SEG-004', ['north station']), *([] if attempt else [('SEG-005', ['north station'])]),
+                ('SEG-006', ['north station'])]
             return response({'observations': [{'segment_id': 'SEG-005', 'term': 'north station', 'quote': '北車站'}]})
         if data.get('task') == 'document_overview':
             return response({'context': 'Transit directions.', 'findings': [], 'terminology_coverage': [
@@ -1023,3 +1033,131 @@ def test_document_term_is_not_an_error_if_the_proposed_expression_is_already_use
         assert [row[0] for row in list(workbook['Findings'].values)[1:]] == ['SEG-003']
     finally:
         workbook.close()
+
+
+def test_terminology_repair_preserves_valid_evidence_and_rechecks_only_missing_terms():
+    from babelbee_qa.inputs import Segment
+    from babelbee_qa.review import TerminologyCoverage, _recheck_term_gaps
+
+    row = Segment('SEG-001', '', 'Inspect the valve and pump.', 'Vérifier la soupape A et la pompe.')
+    coverage = TerminologyCoverage(0, (), expected_occurrences=(('pump', row.id), ('valve', row.id)))
+
+    class Model:
+        calls = []
+
+        def evaluate(self, prompt, payload):
+            self.calls.append(payload['segments'][0]['terms'])
+            if len(self.calls) == 1:
+                return {'observations': [
+                    {'term': 'Valve', 'segment_id': row.id, 'quote': 'soupape A'},
+                    {'term': 'pump', 'segment_id': 'SEG-002', 'quote': 'pompe'},
+                    {'term': 'pump', 'segment_id': row.id, 'quote': 'invented'},
+                ]}
+            return {'observations': [{'term': 'pump', 'segment_id': row.id, 'quote': 'pompe'}]}
+
+    model = Model()
+    result = _recheck_term_gaps(coverage, {row.id: row}, model, {})
+    assert model.calls == [['pump', 'valve'], ['pump']]
+    assert result.verified_occurrences == coverage.expected_occurrences and not result.gaps
+
+
+def test_terminology_reaches_late_batches_and_never_credits_empty_targets():
+    from babelbee_qa.inputs import Segment
+    from babelbee_qa.review import TerminologyCoverage, _recheck_term_gaps
+
+    rows = [Segment(str(i), '', 'Check valve', '阀门' + '。' * 6100) for i in range(5)]
+    rows.append(Segment('5', '', 'Check valve', ''))
+    coverage = TerminologyCoverage(0, (), expected_occurrences=(('valve', '0'),))
+
+    class Model:
+        calls = []
+
+        def evaluate(self, prompt, payload):
+            self.calls.append(payload['segments'][0]['id'])
+            return {'observations': [{'term': 'valve', 'segment_id': row['id'], 'quote': '阀门'}
+                                     for row in payload['segments']]}
+
+    model = Model()
+    result = _recheck_term_gaps(coverage, {row.id: row for row in rows}, model, {})
+    assert model.calls == list('01234')
+    assert result.gaps == (('valve', '5'),)
+    assert len(result.verified_occurrences) == 5
+
+
+def test_term_quotes_use_original_spacing_and_do_not_hide_real_mismatches():
+    from unittest.mock import Mock
+    from babelbee_qa.inputs import Segment
+    from babelbee_qa.review import _focused_terminology, _terminology_coverage
+    from babelbee_qa.terminology import TermCandidate
+
+    a = Segment('a', '', 'Open the valve.', 'Ouvrir la valve A.')
+    b = Segment('b', '', 'Close the valve.', 'Fermer le clapet B.')
+    rows = {row.id: row for row in (a, b)}
+    candidate = TermCandidate('valve', 'a', 'b', ('valve', 'valve'))
+    quotes = ['valve A', 'clapet B']
+    record = {'term': 'valve', 'segment_ids': ['a', 'b'], 'target_quotes': quotes}
+    assert _terminology_coverage({'terminology_coverage': [record]}, rows).compared == 1
+    model = Mock()
+    model.evaluate.return_value = {'checks': [
+        {'id': 1, 'status': 'variant', 'quotes': quotes, 'note': 'Check the label.', 'error_segment_id': 'b'}
+    ]}
+    coverage, findings = _focused_terminology([candidate], rows, model, {})
+    assert coverage.compared == 1
+    assert findings[0].segment_id == 'b' and findings[0].related_target_quote == 'valve A'
+    quotes[0] = 'valve B'
+    assert _terminology_coverage({'terminology_coverage': [record]}, rows).unverified == 1
+    assert not _focused_terminology([candidate], rows, model, {})[1]
+
+
+@pytest.mark.parametrize('confirmed', [True, False])
+def test_term_examples_are_not_proof_without_valid_local_evidence(confirmed):
+    from babelbee_qa.inputs import Segment
+    from babelbee_qa.review import TerminologyCoverage, _recheck_term_gaps
+
+    rows = {'a': Segment('a', '', 'Consulting fees', '咨询费'),
+            'b': Segment('b', '', 'Consulting fees are due.', '咨询费到期。')}
+    coverage = TerminologyCoverage(0, (), expected_occurrences=(('consulting', 'a'),))
+
+    class Model:
+        calls = []
+
+        def evaluate(self, prompt, payload):
+            batch = payload['segments']
+            self.calls.append(batch)
+            if len(self.calls) == 1:
+                return {'observations': [{'segment_id': 'a', 'term': 'consulting', 'quote': '咨询费'}]}
+            assert len(batch) == 1 and batch[0]['id'] == 'b'
+            if len(self.calls) == 2:
+                return {'observations': []}
+            assert batch[0]['examples'] == {'consulting': ['咨询费']}
+            return {'observations': [{'segment_id': 'b', 'term': 'consulting',
+                                      'quote': '咨询费' if confirmed else '服务费'}]}
+
+    model = Model()
+    result = _recheck_term_gaps(coverage, rows, model, {})
+    assert len(model.calls) == 3
+    assert result.gaps == (() if confirmed else (('consulting', 'b'),))
+
+
+def test_dense_terminology_repair_limits_requested_positions_per_call():
+    from babelbee_qa.inputs import Segment
+    from babelbee_qa.review import TerminologyCoverage, _recheck_term_gaps
+
+    terms = [f'term{i}' for i in range(25)]
+    row = Segment('a', '', ' '.join(terms), ' '.join(f'译{i}' for i in range(25)))
+    coverage = TerminologyCoverage(0, (), expected_occurrences=tuple((t, 'a') for t in terms))
+
+    class Model:
+        counts = []
+
+        def evaluate(self, prompt, payload):
+            keys = payload['segments'][0]['terms']
+            self.counts.append(len(keys))
+            if len(self.counts) == 1:
+                return {'observations': []}
+            return {'observations': [{'segment_id': 'a', 'term': t, 'quote': '译' + t[4:]} for t in keys]}
+
+    model = Model()
+    result = _recheck_term_gaps(coverage, {'a': row}, model, {})
+    assert model.counts == [25, 12, 12, 1]
+    assert not result.gaps

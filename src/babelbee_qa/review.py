@@ -9,6 +9,7 @@ from .evidence_rules import (
     collapse_pairs, is_collapse_duplicate, is_named_term_vs_participle,
     numeric_false_positive, printf_false_positive, printf_tokens,
 )
+from .locales import LANGUAGES, Message, tr
 from .inputs import QAError, Segment, same_native_file
 from .provider import RetryableModelError
 from .register import address_pairs
@@ -98,6 +99,19 @@ Return {"observations": [{"segment_id": ID, "term": supplied term,
 "quote": exact substring copied from target}]}. Omit uncertain alignments and
 untranslated terms. Use only requested pairs. Keep formatting markers intact
 when they appear in a quote. Do not invent or correct wording."""
+_TERM_REPAIR_PROMPT = _COMMON + """
+Resolve only the outstanding term positions. Walk every supplied row in order,
+and every term in its terms list separately, even if terms overlap or recur.
+Return {"observations": [{"segment_id": ID, "term": supplied key, "quote": "..."}]}.
+Return exactly one observation per position. Copy keys and IDs unchanged.
+For an identifiable equivalent, copy the shortest meaningful continuous target
+excerpt. A word may be rendered as a verb, part of a compound or paraphrase,
+or as an incorrect translation. For nested terms, a translated phrase may
+support both a component and the full phrase. Repeat the actual phrase for
+each supported key even when the phrase is indivisible. Do not skip a term
+just because a longer term shares its translation.
+If omitted or uncertain, use an empty quote. Never guess, correct wording,
+or use adjacent words or formatting markers alone as evidence."""
 _REGISTER_PROMPT = _COMMON + """
 Evaluate the two French forms of address in each dialogue candidate, considering
 who speaks to whom and the surrounding dialogue. Opposite speakers may intentionally
@@ -181,7 +195,7 @@ class Review:
 def _field(item, name, limit, *, required=False):
     value = item.get(name, '')
     if not isinstance(value, str) or (required and not value.strip()) or len(value) > limit:
-        raise QAError(f'Model output has an invalid {name} field.')
+        raise QAError(Message('Model output has an invalid {0} field.', name))
     return value
 
 
@@ -193,6 +207,13 @@ def _match_quote(text: str, quote: str) -> str | None:
     if offset == -1:
         return None
     return text[offset:offset + len(quote)]
+
+
+def _term_quote(target, quote):
+    """Require actual text, using the original spacing for report evidence."""
+    if not isinstance(quote, str) or len(quote) > 1000 or not _INLINE.sub('', quote).strip():
+        return None
+    return _match_quote(target, quote)
 
 
 def _finding_items(result, segments):
@@ -281,7 +302,7 @@ def _terminology_coverage(result, segments):
             if reason and quotes == []:
                 limitations.append((term, reason))
             elif (not reason and isinstance(quotes, list) and len(quotes) == 2
-                  and all(isinstance(q, str) and q.strip() and len(q) <= 1000 and q in segments[i].target
+                  and all(_term_quote(segments[i].target, q) is not None
                           for i, q in zip(ids, quotes))):
                 compared.append(key)
                 verified.update((key, sid) for sid in ids)
@@ -298,7 +319,7 @@ def _require_receipt(result, segments, stage):
     ids = result.get('reviewed_ids')
     if (not isinstance(ids, list) or len(ids) != len(segments)
             or any(not isinstance(value, str) for value in ids) or set(ids) != segments.keys()):
-        raise QAError(f'Model did not acknowledge every segment in {stage}.')
+        raise QAError(Message('Model did not acknowledge every segment in {0}.', stage))
 
 
 def _validated_response(provider, prompt, payload, validate):
@@ -356,7 +377,7 @@ def _overview_result(result, segments, anchors, retried):
 
 
 def _batch_result(result, current, index):
-    _require_receipt(result, current, f'batch {index}')
+    _require_receipt(result, current, Message('batch {0}', index))
     return list(_findings(result, current))
 
 
@@ -461,11 +482,11 @@ def _focused_terminology(candidates, segments, provider, meta):
         if status not in ('same', 'variant') or not isinstance(quotes, list) or len(quotes) != 2:
             continue
         left, right = segments[candidate.left], segments[candidate.right]
-        if not all(isinstance(q, str) and q.strip() and len(q) <= 1000 and q in s.target
-                   for q, s in zip(quotes, (left, right))):
+        quotes = [_term_quote(row.target, q) for row, q in zip((left, right), quotes)]
+        if None in quotes:
             continue
         if status == 'variant':
-            if not note.strip() or quotes[0].strip().casefold() == quotes[1].strip().casefold():
+            if not note.strip() or len({' '.join(q.casefold().split()) for q in quotes}) == 1:
                 continue
             fault = check.get('error_segment_id')
             first, second = (1, 0) if fault == right.id else (0, 1)
@@ -520,13 +541,12 @@ def _recheck_term_gaps(coverage, segments, provider, meta):
             raise QAError('Model output is missing terminology observations.')
         return observations
 
-    batch = []
-    size = requests = 0
+    examples = {}
 
-    def check(rows):
+    def check(rows, prompt):
         requested = {(term, row['id']) for row in rows for term in row['terms']}
         try:
-            items = _validated_response(provider, _TERM_GAP_PROMPT, {
+            items = _validated_response(provider, prompt, {
                 **meta, 'check': 'terminology_gaps', 'segments': rows,
             }, validate)
         except QAError:
@@ -535,26 +555,60 @@ def _recheck_term_gaps(coverage, segments, provider, meta):
             if not isinstance(item, dict):
                 continue
             sid, term, quote = (item.get(key) for key in ('segment_id', 'term', 'quote'))
-            if (isinstance(sid, str) and isinstance(term, str) and (term, sid) in requested
-                    and isinstance(quote, str) and quote.strip() and len(quote) <= 1000
-                    and quote in segments[sid].target):
-                verified.add((term, sid))
+            if not isinstance(sid, str) or not isinstance(term, str):
+                continue
+            key = (term.strip().casefold(), sid)
+            if key in requested and (matched := _term_quote(segments[sid].target, quote)):
+                verified.add(key)
+                examples.setdefault(key[0], set()).add(matched)
 
-    # Limit extra model calls. Remaining positions stay explicit in the report.
-    for sid, row_terms in missing.items():
-        row = {**_payload(segments[sid]), 'terms': row_terms}
-        width = len(row['source']) + len(row['target']) + sum(map(len, row_terms))
-        if batch and size + width > _MAX_BATCH_CHARS:
-            check(batch)
-            requests += 1
-            if requests == 3:
-                batch = []
-                break
-            batch, size = [], 0
-        batch.append(row)
-        size += width
-    if batch:
-        check(batch)
+    def batches(limit=None):
+        rows, size, count = [], 0, 0
+        for sid, terms in missing.items():
+            pending = [t for t in terms if (t, sid) not in verified]
+            if not pending:
+                continue
+            step = limit or len(pending)
+            for start in range(0, len(pending), step):
+                subset = pending[start:start + step]
+                row = {**_payload(segments[sid]), 'terms': subset}
+                width = len(row['source']) + len(row['target']) + sum(map(len, subset))
+                if rows and (size + width > _MAX_BATCH_CHARS or (limit and count + len(subset) > limit)):
+                    yield rows
+                    rows, size, count = [], 0, 0
+                rows.append(row)
+                size += width
+                count += len(subset)
+        if rows:
+            yield rows
+
+    # Cover the bounded input before retrying. Never retry the full document.
+    for rows in batches():
+        check(rows, _TERM_GAP_PROMPT)
+    # Dense rows can overwhelm an otherwise short request. Bound response length
+    # by positions as well as input characters on the second pass.
+    for rows in batches(limit=12):
+        check(rows, _TERM_REPAIR_PROMPT)
+
+    # Give a small residual set a context-aware check. A match elsewhere
+    # is a hint only, never evidence for the current position.
+    remaining = expected - verified
+    if 0 < len(remaining) <= 12 and any(
+        _match_quote(segments[sid].target, q) is not None
+        for term, sid in remaining for q in examples.get(term, ()) if len(q) <= 100
+    ):
+        rows = next(batches(limit=12), [])
+        for row in rows:
+            row['examples'] = {
+                term: sorted(q for q in examples[term] if len(q) <= 100)[:2]
+                for term in row['terms'] if term in examples
+            }
+        check(rows, _TERM_REPAIR_PROMPT + """
+Examples are translations observed elsewhere in this document. Independently
+align each source term in its current phrase to this row's actual target.
+For a term inside a larger expression, quote the translated expression if
+the term is represented there. Never copy an example without confirming it
+here. Return an empty quote if uncertain or not expressed.""")
     return replace(coverage, verified_occurrences=tuple(sorted(verified)), expected_occurrences=tuple(sorted(expected)),
                    gaps=tuple(sorted(expected - verified)))
 
@@ -585,7 +639,7 @@ def review_document(document, provider: Evaluator, *, source_language, target_la
     segments = {segment.id: segment for segment in document.segments}
     ordered_segments = tuple(segments.values())
     meta = {'source_language': source_language, 'target_language': target_language,
-            'report_language': 'Chinese (Simplified)' if report_language == 'zh' else 'English'}
+            'report_language': LANGUAGES[report_language]}
 
     if progress:
         progress('Reading the full document and checking terminology across segments…')
@@ -604,7 +658,7 @@ def review_document(document, provider: Evaluator, *, source_language, target_la
 
     if len(candidates) >= 4 or coverage.expected_occurrences:
         if progress and len(candidates) >= 4:
-            progress(f'Comparing {len(candidates)} recurring terminology candidates…')
+            progress(Message('Comparing {0} recurring terminology candidates…', len(candidates)))
         with ThreadPoolExecutor(max_workers=1) as pool:
             audit = pool.submit(check_terms)
             segment_findings = _segment_findings(segments, provider, meta, context, report_language, progress)
@@ -613,7 +667,7 @@ def review_document(document, provider: Evaluator, *, source_language, target_la
     else:
         findings.extend(_segment_findings(segments, provider, meta, context, report_language, progress))
 
-    register_findings, register_evidence = _register_findings(ordered_segments, provider, meta, progress)
+    register_findings, register_evidence = _register_findings(ordered_segments, provider, meta, progress, report_language)
     findings = [issue for issue in findings if not (
         issue.origin == 'ai' and issue.category == 'fluency' and issue.segment_id in register_evidence
         and re.search(r'\b(?:tu|vous)\b', issue.explanation, re.I)
@@ -631,13 +685,10 @@ def review_document(document, provider: Evaluator, *, source_language, target_la
                 issue.source_quote, issue.related_source_quote, source_language, target_language)):
             # The contrast alone provides no evidence of an error. An independent
             # segment finding with concrete semantic evidence can still stand.
-            detail = ('一处是名称，另一处描述状态。请结合语境核实术语用法。' if report_language == 'zh' else
-                      'One occurrence names an item or effect and the other describes a state. Verify in context.')
+            detail = (tr(report_language, 'One occurrence names an item or effect and the other describes a state. Verify in context.'))
             findings[index] = replace(issue, severity='advisory', explanation=detail, suggestion='')
     for left, right, broad, narrow in pairs:
-        detail = (f'同一次倒下事件在前句译为「{broad}」，后句译为「{narrow}」。原文未说明发生晕厥。'
-                  if report_language == 'zh' else
-                  f'The same collapse is rendered as “{broad}” and then “{narrow}”. The source does not establish syncope.')
+        detail = (tr(report_language, 'The same collapse is rendered as “{0}” and then “{1}”. The source does not establish syncope.', broad, narrow))
         source_quote = re.search(r'\bthe (collapse)\b', right.source, re.I).group(1)
         reference_quote = re.search(r'\ba (collapse)\b', left.source, re.I).group(1)
         findings.append(Finding(right.id, 'terminology', 'minor', detail, source_quote, narrow, '',
@@ -676,7 +727,7 @@ def _deduplicate_findings(findings):
     return sorted(retained.values(), key=lambda issue: (issue.segment_id, SEVERITIES.index(issue.severity)))
 
 
-def _register_findings(segments, provider, meta, progress):
+def _register_findings(segments, provider, meta, progress, report_language):
     if re.split(r'[-_]', meta['target_language'].casefold(), maxsplit=1)[0] != 'fr':
         return [], {}
     pairs = address_pairs(segments)
@@ -695,7 +746,6 @@ def _register_findings(segments, provider, meta, progress):
                                                    'candidates': candidates}).get('checks')
     checks = {entry['id']: entry for entry in checked
               if isinstance(entry, dict) and type(entry.get('id')) is int} if isinstance(checked, list) else {}
-    zh = meta['report_language'] == 'Chinese (Simplified)'
     findings, evidence = [], {}
     for payload, pair in zip(candidates, pairs):
         check = checks.get(payload['id'], {})
@@ -709,16 +759,9 @@ def _register_findings(segments, provider, meta, progress):
                 and len(clue.strip()) >= 8 and any(clue in row['source'] for row in payload['context'])):
             continue
         if pair.reciprocal:
-            explanation = (f'{earlier.speaker} 的上一句使用 {earlier.register}，'
-                           f'{later.speaker} 回应并称呼对方时使用 {later.register}。'
-                           '请结合角色关系核对这种不对称称呼是否有意。' if zh else
-                           f'{earlier.speaker} uses {earlier.register} and {later.speaker} addresses them '
-                           f'with {later.register} in reply. Check whether the asymmetry is intentional.')
+            explanation = (tr(report_language, '{0} uses {1} and {2} addresses them with {3} in reply. Check whether the asymmetry is intentional.', earlier.speaker, earlier.register, later.speaker, later.register))
         else:
-            explanation = (f'{later.speaker} 对同一对象的称呼从 {earlier.register} 改为 {later.register}。'
-                           '请核对场景是否需要改变语域。' if zh else
-                           f'{later.speaker} changes from {earlier.register} to {later.register} with the '
-                           'same addressee. Check whether the scene calls for this shift.')
+            explanation = (tr(report_language, '{0} changes from {1} to {2} with the same addressee. Check whether the scene calls for this shift.', later.speaker, earlier.register, later.register))
         findings.append(Finding(last.id, 'fluency', 'advisory', explanation, later.source[:500],
                                 later.pronoun, '', first.id, earlier.source[:500], earlier.pronoun,
                                 'register'))
@@ -730,7 +773,6 @@ def _direction_findings(segments, meta, report_language):
                       for role in ('source_language', 'target_language'))
     if (source, target) != ('en', 'zh'):
         return {}
-    zh = report_language == 'zh'
     findings = {}
     for segment in segments.values():
         mismatch = transfer_direction_mismatch(segment.source, segment.target)
@@ -738,11 +780,9 @@ def _direction_findings(segments, meta, report_language):
             continue
         direction, source_quote, target_quote = mismatch
         if direction == 'incoming':
-            explanation = ('原文字段指转入时的来源，译文却写成转出，方向相反。' if zh else
-                           'The source label identifies the origin of an incoming transfer. The translation says outgoing.')
+            explanation = (tr(report_language, 'The source label identifies the origin of an incoming transfer. The translation says outgoing.'))
         else:
-            explanation = ('原文字段明确指转出，译文却写成转入，方向相反。' if zh else
-                           'The source label specifies an outgoing transfer. The translation says incoming.')
+            explanation = (tr(report_language, 'The source label specifies an outgoing transfer. The translation says incoming.'))
         findings[segment.id] = Finding(segment.id, 'accuracy', 'major', explanation, source_quote, target_quote,
                                        origin='rule')
     return findings
@@ -773,21 +813,22 @@ def _same_source_completion(issue, source_findings):
     )
 
 
-def _printf_finding(segment, zh):
+def _printf_finding(segment, report_language):
     original, translated = printf_tokens(segment.source), printf_tokens(segment.target)
     if original == translated:
         return None
     missing, added = list((original - translated).elements()), list((translated - original).elements())
-    if zh:
-        detail = f'printf 占位符需与原文一致。缺失：{", ".join(missing) or "无"}；多出：{", ".join(added) or "无"}。'
-    else:
-        detail = f'Preserve the original printf placeholders. Missing: {", ".join(missing) or "none"}; extra: {", ".join(added) or "none"}.'
+    empty = tr(report_language, 'none')
+    detail = tr(report_language, 'Preserve the original printf placeholders. Missing: {0}; extra: {1}.',
+                ', '.join(missing) or empty, ', '.join(added) or empty)
     return Finding(segment.id, 'formatting', 'major', detail,
                    next(iter(missing), ''), next(iter(added), ''), origin='rule')
 
 
 def _same_printf_issue(issue, finding):
-    return bool(finding and re.search(r'printf|placeholder|占位符|佔位符', issue.explanation, re.I)
+    pattern = (r'printf|placeholder|marcador(?:es)? de posición|espace réservé|spécificateur de format|'
+               r'プレースホルダー|フォーマット文字列|占位符|佔位符')
+    return bool(finding and re.search(pattern, issue.explanation, re.I)
                 and ((finding.source_quote and finding.source_quote in issue.source_quote)
                      or (finding.target_quote and finding.target_quote in issue.target_quote)))
 
@@ -804,12 +845,12 @@ def _segment_findings(segments, provider, meta, context, report_language, progre
     translated = []
     for segment in segments.values():
         if not segment.target.strip() and not segment.target_codes:
-            explanation = '译文为空，请核对并补充。' if report_language == 'zh' else 'The translation is empty.'
+            explanation = tr(report_language, 'The translation is empty.')
             findings.append(Finding(segment.id, 'omission', 'major', explanation,
                                     segment.source[:300], origin='rule'))
         else:
             translated.append(segment)
-            if finding := _printf_finding(segment, report_language == 'zh'):
+            if finding := _printf_finding(segment, report_language):
                 printf_findings[segment.id] = finding
     findings.extend(printf_findings.values())
 
@@ -819,7 +860,7 @@ def _segment_findings(segments, provider, meta, context, report_language, progre
     batches = list(_batches(translated))
     for index, batch in enumerate(batches, 1):
         if progress:
-            progress(f'Checking segment batch {index}/{len(batches)}…')
+            progress(Message('Checking segment batch {0}/{1}…', index, len(batches)))
         current = {segment.id: segment for segment in batch}
         first, last = positions[batch[0].id], positions[batch[-1].id]
         boundary = {}

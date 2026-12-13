@@ -40,7 +40,7 @@ def _answer(payload):
     return dict(reviewed_ids=list(passages), findings=[])
 
 
-@pytest.mark.parametrize(('fmt','location'), [('txt','Line 1'), ('docx','Paragraph 1'), ('stdin','Line 1')])
+@pytest.mark.parametrize(('fmt','location'), [('txt','第 1 行'), ('docx','第 1 段'), ('stdin','第 1 行')])
 def test_monolingual_cli_inputs_and_reports(tmp_path, fmt, location):
     original = '\n'.join(LINES).encode()
     if fmt == 'stdin':

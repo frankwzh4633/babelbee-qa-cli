@@ -9,58 +9,59 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
+from .locales import INDEX, location, tr
 from .inputs import QAError
 from .review import SEVERITIES
 from .writing import KINDS, WritingReview
 
 _TEXT = {
-    'title': ('Translation quality report', '译文质检报告'),
-    'context': ('Document context', '全文背景'),
-    'coverage': ('Terminology check coverage', '术语检查覆盖提示'),
-    'coverage_gaps': ('Unverified term occurrences', '待核实术语位置'),
-    'term': ('Source term', '原文术语'),
-    'findings': ('Findings', '问题清单'),
-    'segments': ('Segments', '句段'),
-    'summary': ('Summary', '摘要'),
-    'source_language': ('Source language', '原文语言'),
-    'target_language': ('Target language', '译文语言'),
-    'model': ('AI model', 'AI 模型'),
-    'notice': ('AI findings and suggested translations require human review.', '请人工核实 AI 发现的问题和建议译文。'),
-    'segment': ('Segment', '句段号'),
-    'location': ('File location', '文件位置'),
-    'category': ('Category', '类别'),
-    'severity': ('Severity', '严重程度'),
-    'explanation': ('Explanation', '问题说明'),
-    'source_quote': ('Source evidence', '原文证据'),
-    'target_quote': ('Translation evidence', '译文证据'),
-    'related_id': ('Comparison segment', '对照句段'),
-    'related_source_quote': ('Comparison source', '对照原文'),
-    'related_target_quote': ('Comparison translation', '对照译文'),
-    'suggestion': ('Suggested translation', '建议译文'),
-    'origin': ('Check', '检查方式'),
-    'source': ('Source', '原文'),
-    'target': ('Translation', '受检译文'),
-    'critical': ('Critical', '严重错误'),
-    'major': ('Major', '主要错误'),
-    'minor': ('Minor', '轻微错误'),
-    'advisory': ('Review advisory', '待核实提示'),
-    'register': ('Dialogue address review', '对话称呼复核'),
-    'accuracy': ('Accuracy', '准确性'),
-    'omission': ('Omission', '漏译'),
-    'addition': ('Addition', '增译'),
-    'terminology': ('Terminology', '术语'),
-    'fluency': ('Fluency', '语言表达'),
-    'formatting': ('Formatting', '格式'),
-    'ai': ('AI segment review', 'AI 逐句检查'),
-    'rule': ('Rule check', '规则检查'),
-    'document': ('AI terminology review', 'AI 全文术语检查'),
-    'source_check': ('AI source-ending review', 'AI 原文截断复核'),
+    'title': ('Translation quality report', '译文质检报告', 'Informe de calidad de la traducción', 'Rapport de qualité de la traduction', '翻訳品質レポート'),
+    'context': ('Document context', '全文背景', 'Contexto del documento', 'Contexte du document', '文書全体の背景'),
+    'coverage': ('Terminology check coverage', '术语检查覆盖提示', 'Cobertura de la revisión terminológica', 'Couverture du contrôle terminologique', '用語チェックの範囲'),
+    'coverage_gaps': ('Unverified term occurrences', '待核实术语位置', 'Apariciones sin verificar', 'Occurrences non vérifiées', '未確認の用語出現箇所'),
+    'term': ('Source term', '原文术语', 'Término original', 'Terme source', '原文の用語'),
+    'findings': ('Findings', '问题清单', 'Incidencias', 'Points à vérifier', '指摘事項'),
+    'segments': ('Segments', '句段', 'Segmentos', 'Segments', 'セグメント'),
+    'summary': ('Summary', '摘要', 'Resumen', 'Synthèse', '概要'),
+    'source_language': ('Source language', '原文语言', 'Idioma de origen', 'Langue source', '原文の言語'),
+    'target_language': ('Target language', '译文语言', 'Idioma de destino', 'Langue cible', '訳文の言語'),
+    'model': ('AI model', 'AI 模型', 'Modelo de IA', 'Modèle d’IA', 'AIモデル'),
+    'notice': ('AI findings and suggested translations require human review.', '请人工核实 AI 发现的问题和建议译文。', 'Verifica las incidencias y las traducciones sugeridas por la IA.', 'Vérifiez les problèmes signalés et les traductions proposées par l’IA.', 'AIの指摘と修正案は必ずご自身で確認してください。'),
+    'segment': ('Segment', '句段号', 'Segmento', 'Segment', 'セグメント番号'),
+    'location': ('File location', '文件位置', 'Ubicación en el archivo', 'Emplacement dans le fichier', 'ファイル内の位置'),
+    'category': ('Category', '类别', 'Categoría', 'Catégorie', 'カテゴリ'),
+    'severity': ('Severity', '严重程度', 'Gravedad', 'Gravité', '重大度'),
+    'explanation': ('Explanation', '问题说明', 'Explicación', 'Explication', '説明'),
+    'source_quote': ('Source evidence', '原文证据', 'Fragmento del original', 'Extrait du texte source', '原文の該当箇所'),
+    'target_quote': ('Translation evidence', '译文证据', 'Fragmento de la traducción', 'Extrait de la traduction', '訳文の該当箇所'),
+    'related_id': ('Comparison segment', '对照句段', 'Segmento de referencia', 'Segment de référence', '比較対象のセグメント'),
+    'related_source_quote': ('Comparison source', '对照原文', 'Original de referencia', 'Texte source de référence', '比較対象の原文'),
+    'related_target_quote': ('Comparison translation', '对照译文', 'Traducción de referencia', 'Traduction de référence', '比較対象の訳文'),
+    'suggestion': ('Suggested translation', '建议译文', 'Traducción sugerida', 'Traduction proposée', '修正案'),
+    'origin': ('Check', '检查方式', 'Método de control', 'Méthode de contrôle', 'チェック方法'),
+    'source': ('Source', '原文', 'Original', 'Texte source', '原文'),
+    'target': ('Translation', '受检译文', 'Traducción evaluada', 'Traduction contrôlée', 'チェック対象の訳文'),
+    'critical': ('Critical', '严重错误', 'Crítico', 'Critique', '致命的'),
+    'major': ('Major', '主要错误', 'Grave', 'Majeur', '重大'),
+    'minor': ('Minor', '轻微错误', 'Leve', 'Mineur', '軽微'),
+    'advisory': ('Review advisory', '待核实提示', 'Aviso', 'Information', '参考情報'),
+    'register': ('Dialogue address review', '对话称呼复核', 'Revisión del tratamiento en diálogos', 'Vérification des formes d’adresse dans les dialogues', '会話の呼称の確認'),
+    'accuracy': ('Accuracy', '准确性', 'Fidelidad', 'Fidélité', '正確性'),
+    'omission': ('Omission', '漏译', 'Omisión', 'Omission', '訳抜け'),
+    'addition': ('Addition', '增译', 'Adición', 'Ajout', '過剰訳'),
+    'terminology': ('Terminology', '术语', 'Terminología', 'Terminologie', '用語'),
+    'fluency': ('Fluency', '语言表达', 'Fluidez', 'Fluidité', '流暢さ'),
+    'formatting': ('Formatting', '格式', 'Formato', 'Mise en forme', '書式'),
+    'ai': ('AI segment review', 'AI 逐句检查', 'Revisión por segmento con IA', 'Révision par segment avec l’IA', 'AIによるセグメント別チェック'),
+    'rule': ('Rule check', '规则检查', 'Control mediante reglas', 'Contrôle par règles', 'ルールチェック'),
+    'document': ('AI terminology review', 'AI 全文术语检查', 'Revisión terminológica del documento con IA', 'Contrôle terminologique du document par IA', 'AIによる文書全体の用語チェック'),
+    'source_check': ('AI source-ending review', 'AI 原文截断复核', 'Verificación con IA de fragmentos truncados', 'Vérification des passages tronqués par IA', 'AIによる原文の途切れの再確認'),
 }
 
 
 def _content(review):
     def label(key):
-        return _TEXT[key][review.report_language == 'zh']
+        return _TEXT[key][INDEX[review.report_language]]
 
     counts = Counter(finding.severity for finding in review.findings)
     summary = [(label('segments'), len(review.segments)),
@@ -78,13 +79,13 @@ def _content(review):
                  issue.source_quote, issue.target_quote, issue.related_id, issue.related_source_quote, issue.related_target_quote,
                  issue.suggestion, label(issue.origin)) for issue in review.findings]
     segment_headers = ['segment', 'location', 'source', 'target']
-    segments = [(row.id, row.location, row.source, row.target) for row in review.segments]
+    segments = [(row.id, location(review.report_language, row.location), row.source, row.target) for row in review.segments]
     tables = [
         (label('findings'), [label(key) for key in issue_headers], findings),
         (label('segments'), [label(key) for key in segment_headers], segments),
     ]
     if review.terminology_coverage.gaps:
-        locations = {segment.id: segment.location for segment in review.segments}
+        locations = {segment.id: location(review.report_language, segment.location) for segment in review.segments}
         tables.append((label('coverage_gaps'), [label('term'), label('segment'), label('location')],
                        [(term, sid, locations[sid]) for term, sid in review.terminology_coverage.gaps]))
     return label, summary, tables
@@ -92,69 +93,59 @@ def _content(review):
 
 def _coverage_notice(review):
     coverage = review.terminology_coverage
-    zh = review.report_language == 'zh'
     if not coverage.reported:
-        notice = ('模型未返回可用的术语覆盖记录，请人工核对重复术语。' if zh else
-                  'The model did not return a usable coverage record. Verify recurring terms manually.')
+        notice = (tr(review.report_language, 'The model did not return a usable coverage record. Verify recurring terms manually.'))
     elif not (coverage.compared or coverage.limitations or coverage.unverified):
-        notice = ('模型本次未返回可核对的重复术语样本，请人工核对关键术语。' if zh else
-                  'The model returned no recurring term samples for verification. Check key terms manually.')
+        notice = (tr(review.report_language, 'The model returned no recurring term samples for verification. Check key terms manually.'))
     else:
-        count = ('纳入首轮比较的重复术语样本中，{compared} 项有两处译文证据，{limited} 项无法可靠比对，'
-                 '{unverified} 项证据未通过核验。' if zh else
-                 'Of the recurring terms sampled initially, {compared} had evidence from two translations, '
-                 '{limited} could not be reliably compared, and {unverified} did not pass evidence validation.')
+        count = (tr(review.report_language, 'Of the recurring terms sampled initially, {compared} had evidence from two translations, {limited} could not be reliably compared, and {unverified} did not pass evidence validation.'))
         notice = count.format(compared=coverage.compared, limited=len(coverage.limitations), unverified=coverage.unverified)
     if coverage.dropped_comparisons:
         dropped = coverage.dropped_comparisons
-        notice += (f' 全文术语对照中有 {dropped} 条未通过校验，已剔除。' if zh else
-                   f' Rejected document-wide terminology comparisons: {dropped} (failed validation).')
+        notice += (tr(review.report_language, ' Rejected document-wide terminology comparisons: {0} (failed validation).', dropped))
     if coverage.expected_occurrences:
         verified, total, gaps = (len(coverage.verified_occurrences), len(coverage.expected_occurrences), len(coverage.gaps))
-        scope = (f'所选术语的出现位置：已核验 {verified}/{total} 处，{gaps} 处待人工核实。' if zh else
-                 f'Occurrences of selected terms: {verified}/{total} verified, {gaps} for manual review.')
+        scope = (tr(review.report_language, 'Occurrences of selected terms: {0}/{1} verified, {2} for manual review.', verified, total, gaps))
         notice += f' {scope}'
     if coverage.candidate_count:
-        focused = (f'定向复核提交了 {coverage.candidate_count} 个重复术语候选。' if zh else
-                   f'The focused review received {coverage.candidate_count} recurring-term candidates.')
+        focused = (tr(review.report_language, 'The focused review received {0} recurring-term candidates.', coverage.candidate_count))
         notice = f'{focused} {notice}'
     notes = [f'{term} — {reason}' for term, reason in coverage.limitations]
     return '\n'.join([notice, *notes])
 
 
 _WRITING_TEXT = {
-    'title': ('Monolingual review report', '单语审校报告'),
-    'notice': ('Copyediting covers the submitted text. Verify AI suggestions before applying them.',
-               '本报告检查所提交文本的语言表达。采纳前请核实 AI 建议。'),
-    'kind': ('Type', '类型'),
-    'evidence': ('Quoted text', '原句引文'),
-    'replacement': ('Suggested replacement', '建议替换'),
-    'language_error': ('Language error', '语言错误'),
-    'expression_improvement': ('Expression improvement', '表达改进'),
-    'grammar': ('Grammar', '语法'),
-    'mechanics': ('Spelling and punctuation', '拼写与标点'),
-    'word_choice': ('Word choice', '用词'),
-    'idiomaticity': ('Idiomatic usage', '地道程度'),
-    'register': ('Register', '语体'),
-    'delete': ('(Delete)', '（删除）'),
+    'title': ('Monolingual review report', '单语审校报告', 'Informe de revisión monolingüe', 'Rapport de révision monolingue', '単言語校正レポート'),
+    'notice': ('Copyediting covers the submitted text. Verify AI suggestions before applying them.', '本报告检查所提交文本的语言表达。采纳前请核实 AI 建议。', 'Se revisa la redacción del texto enviado. Verifica las sugerencias de la IA antes de aplicarlas.', 'La révision porte sur la rédaction du texte soumis. Vérifiez les suggestions de l’IA avant de les appliquer.', '提出された文章の表現を校正しました。AIの提案は採用前にご確認ください。'),
+    'kind': ('Type', '类型', 'Tipo', 'Type', '種類'),
+    'evidence': ('Quoted text', '原句引文', 'Fragmento citado', 'Extrait cité', '該当箇所'),
+    'replacement': ('Suggested replacement', '建议替换', 'Sustitución sugerida', 'Remplacement proposé', '置換案'),
+    'language_error': ('Language error', '语言错误', 'Error lingüístico', 'Erreur linguistique', '言語上の誤り'),
+    'expression_improvement': ('Expression improvement', '表达改进', 'Mejora de estilo', 'Amélioration stylistique', '表現の改善'),
+    'grammar': ('Grammar', '语法', 'Gramática', 'Grammaire', '文法'),
+    'mechanics': ('Spelling and punctuation', '拼写与标点', 'Ortografía y puntuación', 'Orthographe et ponctuation', '表記と句読点'),
+    'word_choice': ('Word choice', '用词', 'Elección de palabras', 'Choix des mots', '語句の選び方'),
+    'idiomaticity': ('Idiomatic usage', '地道程度', 'Naturalidad de la expresión', 'Tournures idiomatiques', '表現の自然さ'),
+    'register': ('Register', '语体', 'Registro lingüístico', 'Registre de langue', '文体'),
+    'delete': ('(Delete)', '（删除）', '(Eliminar)', '(Supprimer)', '（削除）'),
 }
 
 
 def _writing_content(review):
     def label(key):
-        return _WRITING_TEXT.get(key, _TEXT.get(key))[review.report_language == 'zh']
+        return _WRITING_TEXT.get(key, _TEXT.get(key))[INDEX[review.report_language]]
 
     counts = Counter(finding.kind for finding in review.findings)
     summary = [(label('segments'), len(review.segments)), (label('target_language'), review.target_language),
                (label('model'), review.model), *((label(kind), counts[kind]) for kind in KINDS)]
-    locations = {row.id: row.location for row in review.segments}
+    locations = {row.id: location(review.report_language, row.location) for row in review.segments}
     fields = ('segment', 'location', 'kind', 'category', 'evidence', 'replacement', 'explanation')
     findings = [(f.segment_id, locations[f.segment_id], label(f.kind), label(f.category), f.evidence,
                  f.replacement or label('delete'), f.explanation) for f in review.findings]
     tables = [
         (label('findings'), [label(key) for key in fields], findings),
         (label('segments'), [label(key) for key in ('segment', 'location', 'target')],
-         [(row.id, row.location, row.text) for row in review.segments]),
+         [(row.id, location(review.report_language, row.location), row.text) for row in review.segments]),
     ]
     return label, summary, tables
 
@@ -170,7 +161,7 @@ def _html(report_language, label, summary, tables, paragraphs):
         sections.append(f'<h2>{e(title)}</h2><div class="scroll"><table>'
                         f'<thead><tr>{heading}</tr></thead><tbody>{body}</tbody></table></div>')
     metadata = ''.join(f'<div><dt>{e(key)}</dt><dd>{e(value)}</dd></div>' for key, value in summary)
-    language = 'zh-CN' if report_language == 'zh' else 'en'
+    language = 'zh-CN' if report_language == 'zh' else report_language
     notes = '\n'.join(f'<h2>{e(title)}</h2><p>{e(text)}</p>' for title, text in paragraphs)
     return f"""<!doctype html>
 <html lang="{language}">

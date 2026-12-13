@@ -12,6 +12,9 @@ from defusedxml.common import DefusedXmlException
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import IllegalCharacterError, InvalidFileException
 
+from .locales import Message
+
+
 MAX_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 500
 MAX_CHARS = 60_000
@@ -90,7 +93,7 @@ def _table(data, suffix, sheet_name, source_column, target_column, header):
                 header = False
                 continue
             if any(cell.data_type in {'f', 'e'} for cell in selected):
-                raise QAError(f'Excel row {number}: replace formulas or cell errors with text values.')
+                raise QAError(Message('Excel row {0}: replace formulas or cell errors with text values.', number))
             yield f'{sheet.title}!{number}', *(str(cell.value) if cell.value is not None else '' for cell in selected)
     finally:
         workbook.close()
@@ -236,19 +239,19 @@ def read_document(path: Path, *, sheet=None, source_column=1, target_column=2, h
                 # independent CAT rows. Standalone codes include a visible marker.
                 continue
             if not source_visible and not any(not c.endswith((':start', ':end')) for c in source_codes):
-                raise QAError(f'{location}: translation has no corresponding source.')
+                raise QAError(Message('{0}: translation has no corresponding source.', location))
             if not target_visible and not any(not c.endswith((':start', ':end')) for c in target_codes):
                 target, target_codes = '', ()
             size = len(source) + len(target) + sum(map(len, (*source_codes, *target_codes)))
             char_count += size
             if size > MAX_SEGMENT_CHARS:
-                raise QAError(f'{location}: a pair exceeds {MAX_SEGMENT_CHARS:,} characters.')
+                raise QAError(Message('{0}: a pair exceeds {1} characters.', location, format(MAX_SEGMENT_CHARS, ',')))
             if len(segments) >= MAX_ROWS or char_count > MAX_CHARS:
-                raise QAError(f'Input exceeds {MAX_ROWS} segments or {MAX_CHARS:,} combined characters.')
+                raise QAError(Message('Input exceeds {0} segments or {1} combined characters.', MAX_ROWS, format(MAX_CHARS, ',')))
             segments.append(Segment(f'SEG-{len(segments) + 1:03}', location, source, target, source_codes, target_codes))
     except (OSError, UnicodeError, csv.Error, ParseError, DefusedXmlException, BadZipFile,
             InvalidFileException, IllegalCharacterError, KeyError, IndexError, RecursionError, ValueError) as exc:
-        raise QAError(f'Cannot read {suffix} input. Check the file format, encoding and worksheet data.') from exc
+        raise QAError(Message('Cannot read {0} input. Check the file format, encoding and worksheet data.', suffix)) from exc
     if not segments:
         raise QAError('The document contains no aligned source segments.')
     return Document(tuple(segments), source_language, target_language)

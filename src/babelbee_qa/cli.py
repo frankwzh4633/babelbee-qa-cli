@@ -1,36 +1,87 @@
 """Review an aligned bilingual file or copyedit a standalone translation."""
 import argparse
+from functools import partial
 import os
 from pathlib import Path
+import re
 import sys
 
 from .inputs import QAError, read_document
+from .locales import LANGUAGES, diagnostic, tr
 from .provider import Provider
 from .review import review_document
+from .report_language import localize_commentary
 from .reports import write_reports
 from .writing import read_writing, review_writing
 
 
-def _parser():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('input', type=Path, help='Bilingual XLSX, CSV, XLF, XLIFF or SDLXLIFF. With --monolingual: TXT, DOCX or - for UTF-8 stdin.')
-    parser.add_argument('--monolingual', action='store_true', help='Review the translation on its own')
-    writing = parser.add_argument_group('Monolingual options')
-    writing.add_argument('--purpose', default='', help='Optional intended use or audience')
-    writing.add_argument('--background', default='', help='Optional context or register')
+def _ui_language(argv):
+    # Help exits during parsing, so resolve its language first, in either order.
+    options = {}
+    for i, token in enumerate(argv):
+        if token == '--':
+            break
+        flag, sep, value = token.partition('=')
+        if flag in ('--ui-language', '--report-language'):
+            code = value if sep else (argv[i + 1] if i + 1 < len(argv) else '')
+            if code in LANGUAGES:
+                options[flag] = code
+    return options.get('--ui-language', options.get('--report-language', 'en'))
+
+
+class _Parser(argparse.ArgumentParser):
+    def __init__(self, lang):
+        self.lang = lang
+        super().__init__(description=tr(lang, __doc__), add_help=False, allow_abbrev=False)
+        self._positionals.title = tr(lang, 'positional arguments')
+        self._optionals.title = tr(lang, 'options')
+        self.add_argument('-h', '--help', action='help', help=tr(lang, 'show this help message and exit'))
+
+    def format_usage(self):
+        return super().format_usage().replace('usage:', tr(self.lang, 'usage:'), 1)
+
+    def format_help(self):
+        return super().format_help().replace('usage:', tr(self.lang, 'usage:'), 1)
+
+    def error(self, message):
+        translated = diagnostic(self.lang, message)
+        if self.lang != 'en' and translated == message:
+            # Only translate argparse's boilerplate. Leave option names and values intact.
+            pattern = (r'^argument |^the following arguments are required|^unrecognized arguments|'
+                       r'(?<=: )(?:invalid int value|invalid choice|expected one argument|invalid Path value)|'
+                       r'(?<=\()choose from')
+            translated, count = re.subn(pattern, lambda m: tr(self.lang, m[0].strip()) +
+                                        (' ' if m[0].endswith(' ') else ''), message)
+            if not count:
+                translated = tr(self.lang, 'Invalid command-line arguments. See --help.')
+        self.print_usage(sys.stderr)
+        self.exit(2, f"{self.prog}: {tr(self.lang, 'error')}: {translated}\n")
+
+
+def _parser(lang='en'):
+    t = partial(tr, lang)
+    parser = _Parser(lang)
+    parser.add_argument('input', type=Path, help=t('Bilingual XLSX, CSV, XLF, XLIFF or SDLXLIFF. With --monolingual: TXT, DOCX or - for UTF-8 stdin.'))
+    parser.add_argument('--monolingual', action='store_true', help=t('Review the translation on its own'))
+    writing = parser.add_argument_group(t('Monolingual options'))
+    writing.add_argument('--purpose', default='', help=t('Optional intended use or audience'))
+    writing.add_argument('--background', default='', help=t('Optional context or register'))
     parser.add_argument('--base-url', default=os.environ.get('BABELBEE_QA_BASE_URL'),
-                        help='Provider API base URL, e.g. https://api.example.com/v1')
-    parser.add_argument('--model', default=os.environ.get('BABELBEE_QA_MODEL'), help='Provider model name')
-    parser.add_argument('--timeout', type=int, default=180, help='Seconds per provider request (default: 180)')
-    parser.add_argument('--source-language', help='Source language code, e.g. en')
-    parser.add_argument('--target-language', help='Target language code, e.g. zh-CN')
-    parser.add_argument('--report-language', choices=('en', 'zh'), default='en')
-    parser.add_argument('--output-dir', type=Path, help='New output directory (default: <input stem>-qa)')
-    table = parser.add_argument_group('CSV and XLSX options')
-    table.add_argument('--source-column', type=int, default=1, help='One-based source column (default: 1)')
-    table.add_argument('--target-column', type=int, default=2, help='One-based translation column (default: 2)')
-    table.add_argument('--no-header', action='store_true', help='Treat the first populated row as content')
-    table.add_argument('--sheet', help='Worksheet name for XLSX input')
+                        help=t('Provider API base URL, e.g. https://api.example.com/v1'))
+    parser.add_argument('--model', default=os.environ.get('BABELBEE_QA_MODEL'), help=t('Provider model name'))
+    parser.add_argument('--timeout', type=int, default=180, help=t('Seconds per provider request (default: 180)'))
+    parser.add_argument('--source-language', help=t('Source language code, e.g. en'))
+    parser.add_argument('--target-language', help=t('Target language code, e.g. zh-CN'))
+    parser.add_argument('--report-language', choices=tuple(LANGUAGES), default='en',
+                        help=t('Report language (default: en)'))
+    parser.add_argument('--ui-language', choices=tuple(LANGUAGES),
+                        help=t('Language for help and errors (defaults to the report language)'))
+    parser.add_argument('--output-dir', type=Path, help=t('New output directory (default: <input stem>-qa)'))
+    table = parser.add_argument_group(t('CSV and XLSX options'))
+    table.add_argument('--source-column', type=int, default=1, help=t('One-based source column (default: 1)'))
+    table.add_argument('--target-column', type=int, default=2, help=t('One-based translation column (default: 2)'))
+    table.add_argument('--no-header', action='store_true', help=t('Treat the first populated row as content'))
+    table.add_argument('--sheet', help=t('Worksheet name for XLSX input'))
     return parser
 
 
@@ -44,7 +95,9 @@ def _language(override, declared, role):
 
 
 def main(argv=None):
-    parser = _parser()
+    argv = list(sys.argv[1:] if argv is None else argv)
+    lang = _ui_language(argv)
+    parser = _parser(lang)
     args = parser.parse_args(argv)
     if not args.base_url or not args.model:
         parser.error('configure --base-url and --model (or BABELBEE_QA_BASE_URL and BABELBEE_QA_MODEL)')
@@ -63,7 +116,7 @@ def main(argv=None):
             raise QAError('Choose a new output directory inside an existing parent directory.')
         provider = Provider(args.base_url, args.model, os.environ.get('BABELBEE_QA_API_KEY', '').strip(), args.timeout)
         def progress(message):
-            print(message, file=sys.stderr)
+            print(diagnostic(lang, message), file=sys.stderr)
 
         if args.monolingual:
             target = _language(args.target_language, None, 'target')
@@ -77,16 +130,17 @@ def main(argv=None):
             target = _language(args.target_language, document.target_language, 'target')
             result = review_document(document, provider, source_language=source, target_language=target,
                                      report_language=args.report_language, model=args.model, progress=progress)
+        result = localize_commentary(result, provider, progress)
         for path in write_reports(result, destination):
             print(path)
     except QAError as exc:
-        print(f'BabelBee QA: {exc}', file=sys.stderr)
+        print(f'BabelBee QA: {diagnostic(lang, exc.args[0])}', file=sys.stderr)
         return 1
     except OSError:
-        print('BabelBee QA: Cannot write reports to the chosen output directory.', file=sys.stderr)
+        print('BabelBee QA:', tr(lang, 'Cannot write reports to the chosen output directory.'), file=sys.stderr)
         return 1
     except KeyboardInterrupt:
-        print('BabelBee QA: Cancelled.', file=sys.stderr)
+        print('BabelBee QA:', tr(lang, 'Cancelled.'), file=sys.stderr)
         return 130
     return 0
 

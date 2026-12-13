@@ -8,6 +8,9 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 from .inputs import QAError
 
+from .locales import Message
+
+
 _MAX_RESPONSE = 2 * 1024 * 1024
 
 
@@ -81,7 +84,7 @@ class Provider:
             status = exc.code
             exc.close()
             error = RetryableModelError if status in {408, 429, 500, 502, 503, 504} else QAError
-            raise error(f'Model API returned HTTP {status}. Verify the endpoint, model, API key and limits.') from None
+            raise error(Message('Model API returned HTTP {0}. Verify the endpoint, model, API key and limits.', status)) from None
         except (URLError, OSError, ValueError):
             raise RetryableModelError('Cannot reach the model API or it took too long to respond.') from None
         if len(raw) > _MAX_RESPONSE:
