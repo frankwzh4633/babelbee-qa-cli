@@ -14,6 +14,7 @@ def tr(lang, key, *values):
 
 def location(lang, value):
     for pattern, key in (
+        (r'TSV line (\d+)', 'TSV line {0}'),
         (r'CSV line (\d+)', 'CSV line {0}'),
         (r'Line (\d+)', 'Line {0}'),
         (r'Paragraph (\d+)', 'Paragraph {0}'),

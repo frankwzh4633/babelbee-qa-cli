@@ -61,7 +61,7 @@ class _Parser(argparse.ArgumentParser):
 def _parser(lang='en'):
     t = partial(tr, lang)
     parser = _Parser(lang)
-    parser.add_argument('input', type=Path, help=t('Bilingual XLSX, CSV, XLF, XLIFF or SDLXLIFF. With --monolingual: TXT, DOCX or - for UTF-8 stdin.'))
+    parser.add_argument('input', type=Path, help=t('Bilingual XLSX, CSV, TSV, XLF, XLIFF or SDLXLIFF. With --monolingual: TXT, DOCX or - for UTF-8 stdin.'))
     parser.add_argument('--monolingual', action='store_true', help=t('Review the translation on its own'))
     writing = parser.add_argument_group(t('Monolingual options'))
     writing.add_argument('--purpose', default='', help=t('Optional intended use or audience'))
@@ -77,9 +77,10 @@ def _parser(lang='en'):
     parser.add_argument('--ui-language', choices=tuple(LANGUAGES),
                         help=t('Language for help and errors (defaults to the report language)'))
     parser.add_argument('--output-dir', type=Path, help=t('New output directory (default: <input stem>-qa)'))
-    table = parser.add_argument_group(t('CSV and XLSX options'))
-    table.add_argument('--source-column', type=int, default=1, help=t('One-based source column (default: 1)'))
-    table.add_argument('--target-column', type=int, default=2, help=t('One-based translation column (default: 2)'))
+    table = parser.add_argument_group(t('CSV, TSV and XLSX options'))
+    table.add_argument('--source-column', help=t('Source column letter or number (default: A or 1)'))
+    table.add_argument('--target-column', help=t('Translation column letter or number (default: B or 2)'))
+    table.add_argument('--delimiter', help=t('CSV or TSV separator: comma (,), semicolon (;), tab (tab) or pipe (|)'))
     table.add_argument('--no-header', action='store_true', help=t('Treat the first populated row as content'))
     table.add_argument('--sheet', help=t('Worksheet name for XLSX input'))
     return parser
@@ -102,8 +103,8 @@ def main(argv=None):
     if not args.base_url or not args.model:
         parser.error('configure --base-url and --model (or BABELBEE_QA_BASE_URL and BABELBEE_QA_MODEL)')
     if args.monolingual:
-        if args.source_language is not None or args.sheet is not None or args.no_header or (
-                args.source_column, args.target_column) != (1, 2):
+        if args.source_language is not None or args.sheet is not None or args.no_header or any(
+                value is not None for value in (args.source_column, args.target_column, args.delimiter)):
             parser.error('source language and bilingual table options do not apply to --monolingual')
         if len(args.purpose) > 500 or len(args.background) > 4000:
             parser.error('purpose is limited to 500 characters and background to 4,000 characters')
@@ -125,7 +126,7 @@ def main(argv=None):
                                     model=args.model, purpose=args.purpose, background=args.background, progress=progress)
         else:
             document = read_document(args.input, sheet=args.sheet, source_column=args.source_column,
-                                     target_column=args.target_column, header=not args.no_header)
+                                     target_column=args.target_column, header=not args.no_header, delimiter=args.delimiter)
             source = _language(args.source_language, document.source_language, 'source')
             target = _language(args.target_language, document.target_language, 'target')
             result = review_document(document, provider, source_language=source, target_language=target,

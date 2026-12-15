@@ -94,3 +94,20 @@ def test_prose_only_retry_and_fallback():
     model.evaluate.side_effect = [{'texts': {'f0': '新增数字 123。'}}, QAError('offline')]
     assert localize_commentary(review, model, progress) == review
     assert 'retained' in progress.call_args.args[0]
+
+
+@pytest.mark.parametrize('lang', LANGUAGES)
+def test_table_help_and_errors(lang, capsys, tmp_path):
+    with pytest.raises(SystemExit) as exc:
+        cli.main(['--help', '--ui-language', lang])
+    help_text = capsys.readouterr().out
+    assert exc.value.code == 0 and '--delimiter' in help_text and 'TSV' in help_text
+    path = tmp_path / 'bad.tsv'
+    path.write_text('Source\tTarget\nOpen\t打开\nClose', encoding='utf-8')
+    args = [str(path), '--model', 'mock', '--base-url', 'http://127.0.0.1:1', '--ui-language', lang]
+    assert cli.main(args) == 1
+    error = capsys.readouterr().err
+    assert tr(lang, '{0}: selected column missing. Check the separator and column numbers.',
+              tr(lang, 'TSV line {0}', 3)) in error
+    assert cli.main([*args, '--target-column', 'A']) == 1
+    assert tr(lang, 'Choose two different columns from A to XFD or 1 to 16384.') in capsys.readouterr().err

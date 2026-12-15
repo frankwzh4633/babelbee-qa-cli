@@ -1,11 +1,65 @@
 """Static help, diagnostics and report text keyed by English. Values: zh, es, fr, ja."""
 
 MESSAGES = {
-    'Bilingual XLSX, CSV, XLF, XLIFF or SDLXLIFF. With --monolingual: TXT, DOCX or - for UTF-8 stdin.': (
-        '双语 XLSX、CSV、XLF、XLIFF 或 SDLXLIFF。使用 --monolingual：TXT、DOCX 或 - 表示 UTF-8 标准输入。',
-        'XLSX, CSV, XLF, XLIFF o SDLXLIFF bilingüe. Con --monolingual: TXT, DOCX o - para stdin UTF-8.',
-        'XLSX, CSV, XLF, XLIFF ou SDLXLIFF bilingue. Avec --monolingual : TXT, DOCX ou - pour stdin UTF-8.',
-        'バイリンガルのXLSX、CSV、XLF、XLIFF、またはSDLXLIFF。--monolingualを使用する場合: TXT、DOCX、またはUTF-8の標準入力用の-。',
+    'TSV line {0}': (
+        'TSV 第 {0} 行',
+        'Línea {0} del TSV',
+        'Ligne {0} du TSV',
+        'TSV の {0} 行目',
+    ),
+    '--delimiter applies only to CSV and TSV files.': (
+        '--delimiter 仅适用于 CSV 和 TSV 文件。',
+        '--delimiter solo se aplica a archivos CSV y TSV.',
+        '--delimiter ne s’applique qu’aux fichiers CSV et TSV.',
+        '--delimiter は CSV と TSV でのみ使用できます。',
+    ),
+    'Selected Excel column is missing or entirely blank. Check the sheet and columns.': (
+        '所选 Excel 列不存在或整列为空，请检查工作表和列号。',
+        'La columna de Excel no existe o está vacía. Revise la hoja y las columnas.',
+        'La colonne Excel sélectionnée est absente ou vide. Vérifiez la feuille et les colonnes.',
+        '指定した Excel の列が存在しないか、空です。シートと列を確認してください。',
+    ),
+    'Excel row {0}: unmerge cells in the selected columns.': (
+        'Excel 第 {0} 行的所选列含合并单元格，请先取消合并。',
+        'Fila {0} de Excel: descombine las celdas de las columnas seleccionadas.',
+        'Ligne {0} du classeur Excel : annulez la fusion des cellules des colonnes sélectionnées.',
+        'Excel の {0} 行目で、指定した列のセル結合を解除してください。',
+    ),
+    'Extra columns detected. Select --source-column and --target-column explicitly.': (
+        '检测到额外列。请用 --source-column 和 --target-column 指定原文列和译文列。',
+        'Se detectaron columnas adicionales. Indique las columnas con --source-column y --target-column.',
+        'Colonnes supplémentaires détectées. Précisez les colonnes avec --source-column et --target-column.',
+        '他の列にもデータがあります。--source-column と --target-column で原文と訳文の列を指定してください。',
+    ),
+    '{0}: selected column missing. Check the separator and column numbers.': (
+        '{0} 缺少所选列，请检查分隔符和列号。',
+        '{0}: falta una columna seleccionada. Revise el separador y los números de columna.',
+        '{0} : colonne sélectionnée absente. Vérifiez le séparateur et les numéros de colonne.',
+        '{0} に指定した列がありません。区切り文字と列番号を確認してください。',
+    ),
+    'Cannot determine the CSV separator. Check quoting or specify --delimiter.': (
+        '无法确定 CSV 分隔符。请检查双引号，或用 --delimiter 指定分隔符。',
+        'No se puede identificar el separador del CSV. Revise las comillas o indique el separador con --delimiter.',
+        'Séparateur CSV indéterminé. Vérifiez les guillemets ou précisez le séparateur avec --delimiter.',
+        'CSV の区切り文字を判別できません。引用符を確認するか、--delimiter で指定してください。',
+    ),
+    'Use a comma, semicolon, tab or pipe for --delimiter.': (
+        '--delimiter 请使用逗号、分号、tab 或竖线。',
+        'Use una coma, un punto y coma, tab o una barra vertical con --delimiter.',
+        'Pour --delimiter, utilisez une virgule, un point-virgule, tab ou une barre verticale.',
+        '--delimiter にはコンマ、セミコロン、tab または縦線を指定してください。',
+    ),
+    'CSV or TSV separator: comma (,), semicolon (;), tab (tab) or pipe (|)': (
+        'CSV 或 TSV 分隔符可用逗号 (,)、分号 (;)、制表符 (tab) 或竖线 (|)',
+        'Separador CSV o TSV: coma (,), punto y coma (;), tabulador (tab) o barra vertical (|)',
+        'Séparateur CSV ou TSV : virgule (,), point-virgule (;), tabulation (tab) ou barre verticale (|)',
+        'CSV・TSV の区切り文字はコンマ (,)、セミコロン (;)、タブ (tab)、縦線 (|)',
+    ),
+    'Bilingual XLSX, CSV, TSV, XLF, XLIFF or SDLXLIFF. With --monolingual: TXT, DOCX or - for UTF-8 stdin.': (
+        '双语 XLSX、CSV、TSV、XLF、XLIFF 或 SDLXLIFF。使用 --monolingual：TXT、DOCX 或 - 表示 UTF-8 标准输入。',
+        'XLSX, CSV, TSV, XLF, XLIFF o SDLXLIFF bilingüe. Con --monolingual: TXT, DOCX o - para stdin UTF-8.',
+        'XLSX, CSV, TSV, XLF, XLIFF ou SDLXLIFF bilingue. Avec --monolingual : TXT, DOCX ou - pour stdin UTF-8.',
+        'バイリンガルのXLSX、CSV、TSV、XLF、XLIFF、またはSDLXLIFF。--monolingualを使用する場合: TXT、DOCX、またはUTF-8の標準入力用の-。',
     ),
     'Review the translation on its own': (
         '仅审校译文',
@@ -67,23 +121,23 @@ MESSAGES = {
         'Nouveau dossier de sortie (par défaut : <nom sans extension>-qa)',
         '新規出力フォルダー（既定値：<拡張子を除いたファイル名>-qa）',
     ),
-    'CSV and XLSX options': (
-        'CSV 和 XLSX 选项',
-        'Opciones de CSV y XLSX',
-        'Options CSV et XLSX',
-        'CSVおよびXLSXオプション',
+    'CSV, TSV and XLSX options': (
+        'CSV、TSV 和 XLSX 选项',
+        'Opciones de CSV, TSV y XLSX',
+        'Options CSV, TSV et XLSX',
+        'CSV・TSV・XLSX のオプション',
     ),
-    'One-based source column (default: 1)': (
-        '原文列号，从 1 开始（默认 1）',
-        'Columna del original, a partir de 1 (predeterminada: 1)',
-        'Numéro de colonne du texte source, à partir de 1 (par défaut : 1)',
-        '原文の列番号（1 から開始、既定値：1）',
+    'Source column letter or number (default: A or 1)': (
+        '原文列字母或序号（默认 A 或 1）',
+        'Letra o número de la columna del original (por defecto A o 1)',
+        'Lettre ou numéro de la colonne source (par défaut A ou 1)',
+        '原文の列記号または列番号（既定値 A または 1）',
     ),
-    'One-based translation column (default: 2)': (
-        '译文列号，从 1 开始（默认 2）',
-        'Columna de la traducción, a partir de 1 (predeterminada: 2)',
-        'Numéro de colonne de la traduction, à partir de 1 (par défaut : 2)',
-        '訳文の列番号（1 から開始、既定値：2）',
+    'Translation column letter or number (default: B or 2)': (
+        '译文列字母或序号（默认 B 或 2）',
+        'Letra o número de la columna de la traducción (por defecto B o 2)',
+        'Lettre ou numéro de la colonne cible (par défaut B ou 2)',
+        '訳文の列記号または列番号（既定値 B または 2）',
     ),
     'Treat the first populated row as content': (
         '将首个非空行作为正文读取',
@@ -127,17 +181,17 @@ MESSAGES = {
         "Choisissez un nouveau répertoire de sortie à l'intérieur d'un répertoire parent existant.",
         '既存の親ディレクトリ内に新しい出力ディレクトリを選択してください。',
     ),
-    'Choose a CSV, XLSX, XLF, XLIFF or SDLXLIFF file.': (
-        '选择一个 CSV、XLSX、XLF、XLIFF 或 SDLXLIFF 文件。',
-        'Elija un archivo CSV, XLSX, XLF, XLIFF o SDLXLIFF.',
-        'Choisissez un fichier CSV, XLSX, XLF, XLIFF ou SDLXLIFF.',
-        'CSV、XLSX、XLF、XLIFF、またはSDLXLIFFファイルを選択してください。',
+    'Choose a CSV, TSV, XLSX, XLF, XLIFF or SDLXLIFF file.': (
+        '选择一个 CSV、TSV、XLSX、XLF、XLIFF 或 SDLXLIFF 文件。',
+        'Elija un archivo CSV, TSV, XLSX, XLF, XLIFF o SDLXLIFF.',
+        'Choisissez un fichier CSV, TSV, XLSX, XLF, XLIFF ou SDLXLIFF.',
+        'CSV、TSV、XLSX、XLF、XLIFF、またはSDLXLIFFファイルを選択してください。',
     ),
-    'Choose two different column numbers between 1 and 16384.': (
-        '选择两个不同的列号，范围在1到16384之间。',
-        'Elija dos números de columna diferentes entre 1 y 16384.',
-        'Choisissez deux numéros de colonne différents entre 1 et 16384.',
-        '1から16384の間で異なる列番号を2つ選んでください。',
+    'Choose two different columns from A to XFD or 1 to 16384.': (
+        '请指定不同的原文列和译文列，范围为 A 至 XFD 或 1 至 16384。',
+        'Elija dos columnas distintas entre A y XFD o entre 1 y 16384.',
+        'Choisissez deux colonnes différentes de A à XFD ou de 1 à 16384.',
+        'A～XFD または 1～16384 の範囲で異なる 2 列を指定してください。',
     ),
     'The document contains no aligned source segments.': (
         '文档中没有对齐的原文句段。',

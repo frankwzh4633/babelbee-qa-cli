@@ -1,5 +1,7 @@
 """Read aligned pairs without modifying the input."""
 import csv
+import re
+from itertools import islice
 from dataclasses import dataclass
 from io import BytesIO, StringIO
 from pathlib import Path
@@ -7,9 +9,10 @@ import unicodedata
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile, ZipFile
 
-from defusedxml.ElementTree import fromstring
+from defusedxml.ElementTree import fromstring, iterparse
 from defusedxml.common import DefusedXmlException
 from openpyxl import load_workbook
+from openpyxl.utils import column_index_from_string, range_boundaries
 from openpyxl.utils.exceptions import IllegalCharacterError, InvalidFileException
 
 from .locales import Message
@@ -51,52 +54,144 @@ def same_native_file(left: Segment, right: Segment):
     return True
 
 
-def _table(data, suffix, sheet_name, source_column, target_column, header):
-    columns = tuple(sorted((source_column, target_column)))
-    if suffix == '.csv':
-        if sheet_name:
-            raise QAError('--sheet applies only to XLSX workbooks.')
-        reader = csv.reader(StringIO(data.decode('utf-8-sig'), newline=''), strict=True)
-        previous_line = 0
-        for row in reader:
-            location = f'CSV line {previous_line + 1}'
-            previous_line = reader.line_num
-            source, target = (row[index - 1] if index <= len(row) else '' for index in (source_column, target_column))
-            if not (source.strip() or target.strip()):
-                continue
-            if header:
-                header = False
-                continue
-            yield location, source, target
-        return
+def _column(value, default):
+    if value is None:
+        return default
+    token = str(value).strip()
+    if re.fullmatch('[A-Za-z]{1,3}', token):
+        return column_index_from_string(token.upper())
+    if re.fullmatch('[0-9]{1,5}', token):
+        return int(token)
+    return 0
 
+
+def _records(text, separator):
+    reader = csv.reader(StringIO(text, newline=''), delimiter=separator, strict=True)
+    start = 1
+    for row in reader:
+        if any(cell.strip() for cell in row):
+            yield start, row
+        start = reader.line_num + 1
+
+
+def _separator(text, suffix, delimiter):
+    if delimiter is not None:
+        value = {'tab': '\t', r'\t': '\t'}.get(delimiter, delimiter)
+        if value not in (',', ';', '\t', '|'):
+            raise QAError('Use a comma, semicolon, tab or pipe for --delimiter.')
+        return value
+    if suffix == '.tsv':
+        return '\t'
+    # Inspect whole CSV records so embedded punctuation and newlines stay quoted.
+    candidates = []
+    for sep in (',', ';', '\t', '|'):
+        if sep not in text:
+            continue
+        try:
+            widths = {len(row) for _, row in islice(_records(text, sep), 32)}
+        except csv.Error:
+            continue
+        if widths and min(widths) >= 2:
+            candidates.append(sep)
+    if len(candidates) != 1:
+        raise QAError('Cannot determine the CSV separator. Check quoting or specify --delimiter.')
+    return candidates[0]
+
+
+def _delimited(data, suffix, delimiter, columns, explicit):
+    text = data.decode('utf-8-sig')
+    separator = _separator(text, suffix, delimiter)
+    for number, row in _records(text, separator):
+        location = f'{suffix[1:].upper()} line {number}'
+        if len(row) < max(columns):
+            raise QAError(Message('{0}: selected column missing. Check the separator and column numbers.', location))
+        if not explicit and any(cell.strip() for cell in row[2:]):
+            raise QAError(_EXTRA_COLUMNS)
+        yield location, tuple(row[i - 1] for i in columns)
+
+
+def _populated_rows(sheet):
+    sheet.reset_dimensions()
+    for number, cells in enumerate(sheet.iter_rows(), 1):
+        if number > 20_000:
+            raise QAError('Excel worksheet exceeds the physical row limit.')
+        values = {cell.column: cell for cell in cells if cell.value is not None and str(cell.value).strip()}
+        if values:
+            yield number, values
+
+
+def _worksheet(workbook, name):
+    sheets = workbook.worksheets
+    if name is not None:
+        for sheet in sheets:
+            if sheet.title == name:
+                return sheet
+        raise QAError('The selected worksheet does not exist.')
+    if len(sheets) == 1:
+        return sheets[0]
+    selected = None
+    for sheet in sheets:
+        if next(_populated_rows(sheet), None) is None:
+            continue
+        if selected is not None or sheet.sheet_state != 'visible':
+            raise QAError('Use --sheet to select a worksheet from a multi-sheet workbook.')
+        selected = sheet
+    if selected is None:
+        raise QAError('The document contains no aligned source segments.')
+    return selected
+
+
+def _excel(data, name, columns, explicit):
     with ZipFile(BytesIO(data)) as archive:
         entries = archive.infolist()
         if len(entries) > 2_000 or sum(entry.file_size for entry in entries) > 32 * 1024 * 1024:
             raise QAError('Excel archive exceeds the expanded size limit.')
-    workbook = load_workbook(BytesIO(data), read_only=True, data_only=False, keep_links=False)
-    try:
-        if sheet_name is None and len(workbook.worksheets) != 1:
-            raise QAError('Use --sheet to select a worksheet from a multi-sheet workbook.')
-        if sheet_name and sheet_name not in workbook.sheetnames:
-            raise QAError('The selected worksheet does not exist.')
-        sheet = workbook[sheet_name] if sheet_name else workbook.worksheets[0]
-        # Ignore cached worksheet dimensions; some producers write stale dimensions.
-        sheet.reset_dimensions()
-        for number, cells in enumerate(sheet.iter_rows(min_col=1, max_col=columns[-1]), 1):
-            if number > 20_000:
-                raise QAError('Excel worksheet exceeds the physical row limit.')
-            selected = tuple(cells[index - 1] for index in (source_column, target_column))
-            if all(cell.value is None or not str(cell.value).strip() for cell in selected):
-                continue
-            if header:
-                header = False
-                continue
-            if any(cell.data_type in {'f', 'e'} for cell in selected):
-                raise QAError(Message('Excel row {0}: replace formulas or cell errors with text values.', number))
-            yield f'{sheet.title}!{number}', *(str(cell.value) if cell.value is not None else '' for cell in selected)
-    finally:
-        workbook.close()
+        workbook = load_workbook(BytesIO(data), read_only=True, data_only=False, keep_links=False)
+        try:
+            sheet = _worksheet(workbook, name)
+            # Read-only openpyxl worksheets omit merge ranges. Check the selected
+            # XML part before a covered cell can be mistaken for an omission.
+            with archive.open(sheet._worksheet_path) as part:
+                for _, node in iterparse(part, forbid_dtd=True):
+                    if node.tag.endswith('}mergeCell'):
+                        left, top, right, bottom = range_boundaries(node.get('ref', ''))
+                        if (left != right or top != bottom) and any(left <= c <= right for c in columns):
+                            raise QAError(Message('Excel row {0}: unmerge cells in the selected columns.', top))
+                    node.clear()
+            for number, cells in _populated_rows(sheet):
+                if not explicit and cells.keys() - set(columns):
+                    raise QAError(_EXTRA_COLUMNS)
+                selected = [cells.get(i) for i in columns]
+                if any(c is not None and c.data_type in {'f', 'e'} for c in selected):
+                    raise QAError(Message('Excel row {0}: replace formulas or cell errors with text values.', number))
+                yield f'{sheet.title}!{number}', tuple(str(c.value) if c is not None else '' for c in selected)
+        finally:
+            workbook.close()
+
+
+_EXTRA_COLUMNS = 'Extra columns detected. Select --source-column and --target-column explicitly.'
+
+
+def _table(data, suffix, sheet_name, source_column, target_column, header, delimiter):
+    explicit = source_column is not None or target_column is not None
+    columns = _column(source_column, 1), _column(target_column, 2)
+    if columns[0] == columns[1] or not all(1 <= i <= 16_384 for i in columns):
+        raise QAError('Choose two different columns from A to XFD or 1 to 16384.')
+    rows = (_excel(data, sheet_name, columns, explicit) if suffix == '.xlsx'
+            else _delimited(data, suffix, delimiter, columns, explicit))
+    seen = set()
+    for location, pair in rows:
+        if not any(value.strip() for value in pair):
+            continue
+        seen.update(i for i, value in enumerate(pair) if value.strip())
+        if header:
+            header = False
+            continue
+        yield location, *pair
+    # Sparse XLSX rows omit blank cells. A populated header also establishes
+    # the column, even when every translation underneath is genuinely blank.
+    if suffix == '.xlsx' and len(seen) < 2:
+        raise QAError('Selected Excel column is missing or entirely blank. Check the sheet and columns.')
 
 
 def _inline(node, namespace):
@@ -209,24 +304,24 @@ def _xliff(root, suffix):
     return pairs(), root.get('srcLang'), root.get('trgLang')
 
 
-def read_document(path: Path, *, sheet=None, source_column=1, target_column=2, header=True):
+def read_document(path: Path, *, sheet=None, source_column=None, target_column=None, header=True, delimiter=None):
     suffix = path.suffix.lower()
-    if suffix not in {'.csv', '.xlsx', '.xlf', '.xliff', '.sdlxliff'}:
-        raise QAError('Choose a CSV, XLSX, XLF, XLIFF or SDLXLIFF file.')
-    if source_column == target_column or not all(1 <= column <= 16_384 for column in (source_column, target_column)):
-        raise QAError('Choose two different column numbers between 1 and 16384.')
+    if suffix not in {'.csv', '.tsv', '.xlsx', '.xlf', '.xliff', '.sdlxliff'}:
+        raise QAError('Choose a CSV, TSV, XLSX, XLF, XLIFF or SDLXLIFF file.')
+    if sheet is not None and suffix != '.xlsx':
+        raise QAError('--sheet applies only to XLSX workbooks.')
+    if delimiter is not None and suffix not in {'.csv', '.tsv'}:
+        raise QAError('--delimiter applies only to CSV and TSV files.')
     try:
         with path.open('rb') as file:
             data = file.read(MAX_BYTES + 1)
         if len(data) > MAX_BYTES:
             raise QAError('Input exceeds 5 MiB.')
         source_language = target_language = None
-        if suffix in {'.csv', '.xlsx'}:
+        if suffix in {'.csv', '.tsv', '.xlsx'}:
             rows = ((location, source, target, (), ()) for location, source, target in
-                    _table(data, suffix, sheet, source_column, target_column, header))
+                    _table(data, suffix, sheet, source_column, target_column, header, delimiter))
         else:
-            if sheet:
-                raise QAError('--sheet applies only to XLSX workbooks.')
             root = fromstring(data, forbid_dtd=True)
             rows, source_language, target_language = _xliff(root, suffix)
         segments = []

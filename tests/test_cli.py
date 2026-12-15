@@ -224,6 +224,7 @@ def test_xliff_2_inline_and_multi_segment_unit(tmp_path, version):
 def test_xlsx_sheet_column_selection_and_formula_rejection(tmp_path):
     path = tmp_path / 'layout.xlsx'
     workbook = Workbook()
+    workbook.active.append(('Source', 'Target'))
     sheet = workbook.create_sheet('Labels')
     sheet.append(('Name', 'Target', 'Source'))
     sheet.append(('Key', 'Texte', 'Text'))
@@ -1161,3 +1162,122 @@ def test_dense_terminology_repair_limits_requested_positions_per_call():
     result = _recheck_term_gaps(coverage, {'a': row}, model, {})
     assert model.counts == [25, 12, 12, 1]
     assert not result.gaps
+
+
+@pytest.mark.parametrize('suffix,sep', [('csv', ','), ('csv', ';'), ('csv', '|'), ('csv', '\t'), ('tsv', '\t')])
+def test_delimiters_preserve_physical_lines_and_original_text(tmp_path, suffix, sep):
+    path = tmp_path / f'layout.{suffix}'
+    path.write_text(f'\nSource{sep}Translation\r\n"Open{sep} ""A""\nnow"{sep}打开\nClose{sep}\n',
+                    encoding='utf-8-sig', newline='')
+    rows = read_document(path).segments
+    assert [(r.source, r.target) for r in rows] == [(f'Open{sep} "A"\nnow', '打开'), ('Close', '')]
+    assert [r.location for r in rows] == [f'{suffix.upper()} line 3', f'{suffix.upper()} line 5']
+
+
+def test_ambiguous_delimiters_and_missing_columns(tmp_path):
+    path = tmp_path / 'table.csv'
+    path.write_text('Open;menu,打开;菜单\nClose;menu,关闭;菜单', encoding='utf-8')
+    with pytest.raises(QAError, match='--delimiter'):
+        read_document(path, header=False)
+    doc = read_document(path, header=False, delimiter=',')
+    assert doc.segments[0].source == 'Open;menu'
+    assert doc.segments[1].target == '关闭;菜单'
+    for invalid in (':', 'two', ''):
+        with pytest.raises(QAError, match='--delimiter'):
+            read_document(path, delimiter=invalid)
+    path.write_text('Source;Target\nOpen;打开\nClose', encoding='utf-8')
+    with pytest.raises(QAError, match='CSV line 3'):
+        read_document(path, delimiter=';')
+    with pytest.raises(QAError, match='selected column'):
+        read_document(path, delimiter=',')
+    path.write_text('source,target\nOpen,打开\n', encoding='utf-8')
+    with pytest.raises(QAError, match='selected column'):
+        read_document(path, target_column=7)
+    with pytest.raises(QAError, match='--sheet'):
+        read_document(path, sheet='Sheet')
+
+
+def test_worksheet_auto_selection_and_merged_ranges(tmp_path):
+    path = tmp_path / 'table.xlsx'
+    book = Workbook()
+    book.active['Z99'].number_format = '0.00'
+    sheet = book.create_sheet('2026')
+    sheet.append(['Original', 'Translation'])
+    sheet.append(['Open', '打开'])
+    sheet.append(['Close', None])
+    sheet['G3'].number_format = '0'
+    sheet.merge_cells('D2:E3')
+    book.save(path)
+    assert [s.location for s in read_document(path).segments] == ['2026!2', '2026!3']
+    with pytest.raises(QAError, match='entirely blank'):
+        read_document(path, target_column='F')
+    with pytest.raises(QAError, match='--delimiter'):
+        read_document(path, delimiter=';')
+    sheet.merge_cells('B2:B3')
+    book.save(path)
+    with pytest.raises(QAError, match='unmerge'):
+        read_document(path, sheet='2026')
+    sheet.unmerge_cells('B2:B3')
+    sheet.merge_cells('A2:A3')
+    book.save(path)
+    with pytest.raises(QAError, match='unmerge'):
+        read_document(path)
+    sheet.unmerge_cells('A2:A3')
+    sheet.sheet_state = 'hidden'
+    book.save(path)
+    with pytest.raises(QAError, match='--sheet'):
+        read_document(path)
+
+
+def test_column_letters_and_missing_targets(tmp_path):
+    path = tmp_path / 'cols.tsv'
+    path.write_text('Open\t\t\nClose\t关闭\t\n', encoding='utf-8')
+    assert read_document(path, header=False).segments[0].target == ''
+    for token in ('a', 'XFE', '0', '-2', '١', 'B2', 'A1:B2', '16385'):
+        with pytest.raises(QAError, match='XFD'):
+            read_document(path, target_column=token)
+    path.write_text('Name\t'+ '\t'*25 + '姓名\n', encoding='utf-8')
+    assert read_document(path, header=False, target_column='aa').segments[0].target == '姓名'
+
+
+def _table_reply(data):
+    if 'document_context' not in data:
+        return response({'context': 'Short commands.', 'findings': []})
+    return response({'reviewed_ids': [s['id'] for s in data['segments']], 'findings': []})
+
+
+@pytest.mark.parametrize('suffix', ['xlsx', 'csv', 'tsv'])
+def test_selected_columns_end_to_end(tmp_path, suffix):
+    path = tmp_path / f'layout.{suffix}'
+    rows = [('id', 'source', 'target', 'notes'), ('1', 'Open', '打开', 'private-note'), ('2', 'Close', '', 'keep')]
+    opts = []
+    if suffix == 'xlsx':
+        book = Workbook()
+        for sheet in (book.active, book.create_sheet()):
+            for row in rows:
+                sheet.append(row)
+            sheet['D3'] = '=2+3'
+        book.active['C2'] = 'wrong-sheet'
+        book.save(path)
+        opts = ['--sheet', sheet.title]
+    else:
+        sep = ';' if suffix == 'csv' else '\t'
+        path.write_text(''.join(sep.join(row)+'\n' for row in rows), encoding='utf-8')
+    before = path.read_bytes()
+    with endpoint(_table_reply) as (url, calls):
+        invalid = run_cli(path, url, *opts)
+        assert invalid.returncode == 1 and '--source-column' in invalid.stderr
+        assert not calls and not (tmp_path / 'layout-qa').exists()
+        result = run_cli(path, url, *opts, '--source-column', 'b', '--target-column', 'C')
+        assert result.returncode == 0, result.stderr
+        assert calls and all('private-note' not in str(c) and 'wrong-sheet' not in str(c) for c in calls)
+    assert read_document(path, sheet=opts[-1] if opts else None, source_column=2, target_column=3).segments == (
+        read_document(path, sheet=opts[-1] if opts else None, source_column='B', target_column='C').segments)
+    assert path.read_bytes() == before
+    folder = tmp_path / 'layout-qa'
+    html = (folder / 'report.html').read_text(encoding='utf-8')
+    assert '打开' in html and 'The translation is empty.' in html and 'private-note' not in html
+    workbook = load_workbook(folder / 'report.xlsx')
+    assert workbook.worksheets[1].max_row == 2
+    assert workbook.worksheets[1]['A2'].value == 'SEG-002'
+    assert [r[2:4] for r in list(workbook.worksheets[2].values)[1:]] == [('Open','打开'), ('Close',None)]
